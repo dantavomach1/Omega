@@ -117,26 +117,37 @@ def migrate_sources_txt_to_library_json(
     # Load existing library.json (if any) and merge
     lib = _load_json(library_json_path)
 
-    # We store sources under lib["sources"] as a list of strings.
+    # Both legacy strings and structured source records are supported.
     existing = lib.get("sources", [])
+    if isinstance(existing, dict):
+        existing = existing.get("sources", [])
     if not isinstance(existing, list):
         existing = []
 
     # Merge unique (preserve order: existing first, then new)
-    seen = set()
-    merged: List[str] = []
+    def key(path: str) -> str:
+        try:
+            return str(Path(path).expanduser().resolve()).rstrip("\\/").casefold()
+        except (ValueError, OSError):
+            return path.rstrip("\\/").casefold()
 
+    seen = set()
+    merged = list(existing)
     for item in existing:
-        if isinstance(item, str) and item not in seen:
-            seen.add(item)
-            merged.append(item)
+        value = item if isinstance(item, str) else item.get("path") if isinstance(item, dict) else None
+        if isinstance(value, str) and value.strip():
+            seen.add(key(value))
 
     added_count = 0
     for item in valid_sources:
-        if item not in seen:
-            seen.add(item)
+        normalized = key(item)
+        if normalized not in seen:
+            seen.add(normalized)
             merged.append(item)
             added_count += 1
+
+    if not added_count:
+        return f"[MIGRATE] All legacy sources already present: {len(merged)}"
 
     lib["sources"] = merged
 

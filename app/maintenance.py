@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
+from omega.app.legacy_migration import import_project, preview
 from omega.app.state_backup import make_backup, recover_pending, restore_backup, verify_archive
 from omega.app.runtime_session import pending_restore_path
 
@@ -25,11 +26,14 @@ class MaintenanceWindow(QWidget):
             ("Create verified backup…", self.backup),
             ("Verify an existing backup…", self.verify),
             ("Restore managed settings and library…", self.restore),
+            ("Import existing Omega project…", self.migrate),
             ("Recover interrupted restore", self.recover),
         ):
             button = QPushButton(label)
             button.clicked.connect(handler)
             layout.addWidget(button)
+            if handler == self.migrate:
+                self.migration_button = button
             if handler == self.recover:
                 self.recover_button = button
         self.status = QLabel()
@@ -40,6 +44,7 @@ class MaintenanceWindow(QWidget):
     def refresh_status(self):
         pending = pending_restore_path(self.root).exists()
         self.recover_button.setEnabled(pending)
+        self.migration_button.setEnabled(not pending)
         self.status.setText("Interrupted restore detected. Recover before starting Omega."
                             if pending else "No interrupted restore is recorded.")
 
@@ -87,6 +92,46 @@ class MaintenanceWindow(QWidget):
                 report = restore_backup(self.root, archive, confirmed=True)
                 return f"Restored {report['files']} managed files.\nPrevious data: {report['rollback']}"
             self.task(operation)
+
+    def migrate(self):
+        selected = QFileDialog.getExistingDirectory(
+            self, "Select the old Omega project folder containing Media", str(Path.home()))
+        if not selected:
+            return
+        try:
+            plan = preview(Path(selected), self.root)
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Review Omega project import")
+            dialog.setIcon(QMessageBox.Icon.Warning)
+            dialog.setText(f"Import {len(plan.imported)} managed files into the executable's data folder?")
+            dialog.setInformativeText(
+                f"Original: {plan.source}\nDestination: {plan.target}\n"
+                f"Existing managed files: {len(plan.existing)}; removed if absent in import: {len(plan.removed)}.\n\n"
+                "This replaces managed records, not media. Close both Omega applications before confirming. "
+                "Verified private snapshots and a rollback ZIP will be retained. Expand Show Details to review.")
+            details = [
+                "Imported managed files:", *(row[0] for row in plan.imported),
+                "", "Managed files removed from destination (recoverable):", *(plan.removed or ("None",)),
+                "", "Additional explicit media sources:", *(plan.added_sources or ("None",)),
+                "", "Important:", *plan.warnings,
+            ]
+            dialog.setDetailedText("\n".join(details))
+            dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            dialog.setDefaultButton(QMessageBox.StandardButton.No)
+            if dialog.exec() != QMessageBox.StandardButton.Yes:
+                return
+        except Exception as exc:
+            QMessageBox.critical(self, "Omega migration preview failed", str(exc))
+            return
+
+        def operation():
+            result = import_project(plan, confirmed=True)
+            return (f"Imported {result['files']} managed files. Original project was not written by the importer.\n"
+                    f"Previous destination: {result['rollback']}\n"
+                    f"Original snapshot: {result['source_snapshot']}\n"
+                    f"Imported snapshot: {result['import_snapshot']}\n\n"
+                    "Keep these unencrypted snapshots private. Open Omega and verify your library and playback.")
+        self.task(operation)
 
     def recover(self):
         if QMessageBox.question(

@@ -33,3 +33,5 @@
 - WO-OMEGA-EXE-005 adds lock-aware frozen session ownership, separate crash logs and last-good profile recovery. Pre-lock releases/source launches, physical power loss, complete user-data backup/restore and cross-schema migration remain outside this qualification.
 
 - WO-OMEGA-EXE-006 implements allowlisted managed-state backup/restore and interrupted-restore fencing. Archives are private, unencrypted and not signed; media, external custom art, arbitrary caches and quarantine files are excluded. Future schema compatibility, source-tree migration, real owner-data verification and physical power-loss recovery remain unqualified.
+
+- WO-OMEGA-EXE-007 adds preview/confirmation-gated old-project migration using the existing restore transaction. It preserves absolute source paths and old implicit Shows/Movies roots; source application must be closed, media/art files are not migrated, embedded paths and actual external drive availability are not validated, and real owner-data migration/playback remains unqualified.

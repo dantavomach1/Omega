@@ -259,3 +259,43 @@ restore the exact original managed bytes. The test also opens the actual
 native maintenance window offscreen and checks the recovery-button state.
 All fixtures are temporary and no private data is used. Candidate publication
 requires the backup report in addition to the runtime/startup checks.
+
+### WO-OMEGA-EXE-007 — original-project import
+
+In **Omega Data Maintenance**, choose **Import existing Omega project…**.
+Select the old project's data root (for example the `media-tv-brain` folder
+containing `Media`, not the Python package beneath it). Close the old source
+application and all frozen Omega releases before proceeding. Preview is read-only;
+it identifies the managed files to import, destination files that will be
+replaced or removed, and explicitly added source paths. Confirmation defaults
+to No. The importer does not move, copy, scan or delete your actual media.
+
+The existing library is copied as managed state; when necessary, the old
+implicit `Media/Shows` and `Media/Movies` directories become explicit paths
+in the copied library. Legacy source-list paths are merged without reenabling
+disabled records. Config-only source lists are accepted when no library exists.
+Existing library source records take precedence over the legacy config mirror.
+Absolute paths are retained; relative or malformed source paths fail closed.
+The normal startup legacy source-list merge now preserves structured records
+and avoids adding duplicate paths. This prevents the first frozen launch
+from discarding imported source settings.
+
+Source and destination must be separate, non-overlapping directories. The
+import checks both inventories again under the destination lock, rejects
+changes since preview, and retains verified separate original and import
+snapshots in the destination's private backups folder. The shared restore
+transaction then preserves exact previous destination state in its verified
+rollback ZIP and applies the import. Interrupted imports use the same
+Restore Recovery button and startup fence as ordinary restoration. All three
+archives may contain private data; none is uploaded. This is not a merge of
+two user libraries; it replaces managed destination state after confirmation.
+
+Non-cooperating source releases cannot be locked without modifying the old
+tree, so closing the old application is essential. Embedded title/art paths,
+external drive availability, playback, unusual source layouts, very large
+libraries and actual owner-data compatibility remain unqualified. Preview
+and import are synchronous, bounded by the managed-state snapshot limits.
+The frozen backup qualification now also exercises the importer, legacy
+merge, actual LibraryManager/scanner discovery of original media roots,
+disabled-source retention, original-tree preservation and exact rollback,
+using temporary synthetic data only.

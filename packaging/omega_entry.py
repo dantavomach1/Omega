@@ -501,11 +501,12 @@ def backup_test(report: Path) -> int:
             maintenance.show()
             app.processEvents()
             if (not maintenance.isVisible() or not maintenance.recover_button.isEnabled() or
-                    len(maintenance.findChildren(QPushButton)) != 4):
+                    maintenance.migration_button.isEnabled() or
+                    len(maintenance.findChildren(QPushButton)) != 5):
                 raise RuntimeError("Maintenance window did not expose pending restore recovery")
             backup.recover_pending(root)
             maintenance.refresh_status()
-            if maintenance.recover_button.isEnabled():
+            if maintenance.recover_button.isEnabled() or not maintenance.migration_button.isEnabled():
                 raise RuntimeError("Maintenance window did not reflect resolved recovery")
             maintenance.close()
             app.quit()
@@ -518,6 +519,61 @@ def backup_test(report: Path) -> int:
                     backup.verify_archive(Path(restored["rollback"]))[1] != original):
                 raise RuntimeError("Exact managed restore or preserved original state failed")
             result["checks"].append("verified_exact_restore_with_pre_restore_backup_and_unmanaged_file_preserved")
+            # Exercise the actual old-project importer, legacy source parser, and
+            # library manager/scanner using only synthetic directories.
+            from omega.app.legacy_migration import preview, import_project
+            from omega.library.manager import LibraryManager, LibraryPaths
+            from omega.library.migrate import migrate_sources_txt_to_library_json
+            from omega.library.scanner import LibraryScanner
+            legacy = fixture / "LegacyProject"
+            old_shows = legacy / "Media/Shows"
+            old_movies = legacy / "Media/Movies"
+            season = old_shows / "Example Show/Season 1"
+            season.mkdir(parents=True)
+            old_movies.mkdir()
+            media_sentinel = season / "synthetic.bin"
+            media_sentinel.write_bytes(b"not real media")
+            disabled = fixture / "DisabledSource"
+            disabled.mkdir()
+            record = {"path": str(disabled), "enabled": False, "source_id": "fixture-source"}
+            legacy_files = {
+                "Media/library.json": json.dumps({"version": 2, "sources": [record], "titles": []}).encode(),
+                "Media/sources.txt": str(disabled).encode("utf-8"),
+                "Media/.omega_cache/profiles.json": original["Media/.omega_cache/profiles.json"],
+            }
+            for name, data in legacy_files.items():
+                atomic_write_bytes(legacy / name, data)
+            before = sorted(p.relative_to(legacy) for p in legacy.rglob("*"))
+            plan = preview(legacy, root)
+            if set(plan.added_sources) != {str(old_shows), str(old_movies)}:
+                raise RuntimeError("Import preview failed to preserve implicit old media roots")
+            with data_root_lock(root):
+                try:
+                    import_project(plan, confirmed=True)
+                except InstanceBusy:
+                    pass
+                else:
+                    raise RuntimeError("Migration ignored shared data root ownership")
+            outcome = import_project(plan, confirmed=True)
+            if (backup.verify_archive(Path(outcome["rollback"]))[1] != desired or
+                    backup.verify_archive(Path(outcome["source_snapshot"]))[1] != legacy_files or
+                    backup.inventory(legacy) != legacy_files or
+                    before != sorted(p.relative_to(legacy) for p in legacy.rglob("*")) or
+                    media_sentinel.read_bytes() != b"not real media"):
+                raise RuntimeError("Legacy project changed or import rollback was not exact")
+            result["checks"].append("frozen_migration_preserves_original_and_exact_destination_rollback")
+            migrate_sources_txt_to_library_json(root / "Media/sources.txt", root / "Media/library.json")
+            paths = LibraryPaths(root, root / "Media", root / "Media/Shows", root / "Media/Movies",
+                                 root / "config", root / "config/sources.json", root / "Media/library.json")
+            manager = LibraryManager(paths)
+            enabled = [item.path for item in manager.list_sources()]
+            records = manager.source_records()
+            if (set(enabled) != {old_shows, old_movies} or
+                    not any(r["source_id"] == "fixture-source" and not r["enabled"] for r in records) or
+                    season.parent not in LibraryScanner({".mkv"}).gather_all_show_folders(paths.shows_dir, enabled)):
+                raise RuntimeError("Actual library discovery did not preserve legacy locations/disabled state")
+            result["checks"].append("frozen_library_manager_and_scanner_read_migrated_original_media_roots")
+
         result["checks"].append("temporary_fixture_cleanup_completed")
         result["passed"] = True
     except Exception:

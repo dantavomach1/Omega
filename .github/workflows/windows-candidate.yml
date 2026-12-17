@@ -75,6 +75,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_runtime_session.py -v
       - name: State backup and restoration contracts
         run: python -m unittest discover -s tests -p test_state_backup.py -v
+      - name: Legacy project migration contracts
+        run: python -m unittest discover -s tests -p test_legacy_migration.py -v
       - name: Home tuning contracts
         run: python -m unittest discover -s tests -p test_tuning_contract.py -v
 

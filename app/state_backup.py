@@ -297,22 +297,30 @@ def restore_backup(root: Path, archive: Path, *, confirmed: bool = False) -> dic
     manifest, files = verify_archive(archive)
     validate_restore_content(files)
     with data_root_lock(root):
-        check_pending(root)
-        rollback = rollback_path(root, "pre-restore-" + uuid.uuid4().hex + ".zip")
-        previous = publish_archive(rollback, inventory(root), allow_empty=True)
-        pending = pending_restore_path(root)
-        transaction = {"schema": SCHEMA, "rollback": rollback.name,
-                       "rollback_id": previous["snapshot_id"], "rollback_files": previous["files"],
-                       "target_id": manifest["snapshot_id"]}
-        atomic_write_json(pending, transaction)
+        return restore_verified_owned(root, manifest, files)
+
+
+def restore_verified_owned(root: Path, manifest: dict, files: dict[str, bytes]) -> dict:
+    """Caller owns the lock; execute the shared verified restore transaction."""
+    validate_restore_content(files)
+    if manifest["files"] != file_records(files):
+        raise BackupError("Restore input does not match its verified manifest")
+    check_pending(root)
+    rollback = rollback_path(root, "pre-restore-" + uuid.uuid4().hex + ".zip")
+    previous = publish_archive(rollback, inventory(root), allow_empty=True)
+    pending = pending_restore_path(root)
+    transaction = {"schema": SCHEMA, "rollback": rollback.name,
+                   "rollback_id": previous["snapshot_id"], "rollback_files": previous["files"],
+                   "target_id": manifest["snapshot_id"]}
+    atomic_write_json(pending, transaction)
+    try:
+        apply_state(root, files)
+    except Exception as exc:
         try:
-            apply_state(root, files)
-        except Exception as exc:
-            try:
-                recover_owned(root)
-            except Exception as rollback_exc:
-                raise BackupError(f"Restore interrupted; recovery is required: {rollback_exc}") from exc
-            raise BackupError("Restore failed; original managed state was restored") from exc
-        pending.unlink()
-        return {"restored": True, "snapshot_id": manifest["snapshot_id"],
-                "files": len(files), "rollback": str(rollback)}
+            recover_owned(root)
+        except Exception as rollback_exc:
+            raise BackupError(f"Restore interrupted; recovery is required: {rollback_exc}") from exc
+        raise BackupError("Restore failed; original managed state was restored") from exc
+    pending.unlink()
+    return {"restored": True, "snapshot_id": manifest["snapshot_id"],
+            "files": len(files), "rollback": str(rollback)}

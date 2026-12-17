@@ -1,5 +1,28 @@
 [
   {
+    "id": "WO-OMEGA-EXE-007",
+    "date": "2026-12-16",
+    "title": "Original project migration preview and rollback",
+    "area": "distribution",
+    "summary": "Add local-only, read-only preview and confirmation-gated migration into the frozen data root using existing verified restore transaction. Preserve original implicit media paths and structured/disabled source records. Require frozen importer and actual library scanner evidence.",
+    "files_changed": [
+      "app/legacy_migration.py",
+      "app/maintenance.py",
+      "app/state_backup.py",
+      "library/migrate.py",
+      "packaging/omega_entry.py",
+      "tests/test_legacy_migration.py",
+      ".github/workflows/windows-candidate.yml",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall passed; 8 migration, 20 packaging, 12 backup, 7 runtime, 3 tuning tests passed; Windows frozen qualification pending at commit"
+    ],
+    "notes": "WO-OMEGA-EXE-006 run 49991028709 passed 49/49 regression and actual frozen restore, installer and runtime qualification. No original UI or controller/player changes; no real owner data. Migration replaces managed destination state only after confirmation and rollback snapshot, with no media copy or source-tree writes. Old application must be closed; real path/playback acceptance remains required."
+  },
+  {
     "id": "WO-OMEGA-EXE-006",
     "date": "2026-12-16",
     "title": "Managed-state snapshots and interruption-safe restoration",
