@@ -9,24 +9,20 @@ import shutil
 import tempfile
 import zipfile
 
-from build_windows import ui_inputs
-
-MAX_UI_BYTES = 150 * 1024 * 1024
+from build_windows import BuildError, MAX_UI_BYTES, ui_inputs
 
 
 def collect(ui: Path, output: Path) -> dict:
     """Never archive a whole project, parent tree, media folders or user state."""
     if output.suffix.lower() != ".zip" or output.exists():
         raise ValueError("Choose a new ZIP path for the owner-reviewed UI package")
-    inputs = ui_inputs(ui)
-    forbidden = {"media", "movies", "shows", "videos", "downloads", ".omega_cache",
-                 "thumbnails", "logs", "secrets", "cache", "config", "build", "dist"}
+    try:
+        inputs = ui_inputs(ui)
+    except BuildError as exc:
+        raise ValueError(str(exc)) from exc
     files = []
     total = 0
     for target, source in sorted(inputs.items()):
-        source_rel = source.relative_to(ui.parent.parent.resolve())
-        if any(part.casefold() in forbidden for part in (*target.parts, *source_rel.parts)):
-            raise ValueError(f"Private/runtime asset location is not eligible: {target.as_posix()}")
         size = source.stat().st_size
         total += size
         if total > MAX_UI_BYTES:

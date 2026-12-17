@@ -195,11 +195,22 @@ class WindowsPackagingTests(unittest.TestCase):
         exe = bundle / ("OmegaPackagingProbe.exe" if fixture else "Omega.exe")
         exe.write_bytes(b"synthetic exe bytes")
         checks = {"passed": True, "fixture": fixture, "frozen": True}
-        (bundle / "build-manifest.json").write_text(json.dumps({
+        manifest = {
             "fixture": fixture, "exe_sha256": installer.digest(exe),
             "runtime_checks": checks, "startup_checks": checks, "recovery_checks": checks, "backup_checks": checks,
             "normal_startup_refused": fixture,
-        }), encoding="utf-8")
+        }
+        if not fixture:
+            ui = internal / "ui/main_v2.ui"
+            ui.parent.mkdir()
+            ui.write_bytes(b"synthetic reviewed UI")
+            native = internal / "native/libmpv-2.dll"
+            native.parent.mkdir()
+            native.write_bytes(b"synthetic reviewed native binary")
+            approval = builder.review_records({Path("ui/main_v2.ui"): ui}, [native], [])
+            manifest["approved_input_review"] = approval
+            manifest["inputs"] = {key: value["sha256"] for key, value in approval["files"].items()}
+        (bundle / "build-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return bundle
 
     def test_installer_seal_rejects_modified_and_extra_payload(self):
@@ -241,6 +252,106 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertIn("CloseApplications=no", script)
         self.assertNotIn("PACKAGING_PROBE_ONLY", script)
         self.assertNotIn("[UninstallDelete]", script)
+
+    def reviewed_inputs(self):
+        ui = self.fake_ui('<property name="pixmap"><pixmap>../assets/reference.png</pixmap></property>')
+        image = self.root / "assets/reference.png"
+        image.parent.mkdir()
+        image.write_bytes(b"synthetic reference")
+        native = self.root / "native"
+        native.mkdir()
+        self.fake_pe("libmpv-2.dll").replace(native / "libmpv-2.dll")
+        (native / "LICENSE.txt").write_text("synthetic notice", encoding="utf-8")
+        return ui, image, native
+
+    def test_review_exact_inputs_and_staging(self):
+        ui, image, native = self.reviewed_inputs()
+        report = self.root / "review.json"
+        approved = builder.prepare_review(ui, native, report)
+        self.assertEqual(approved, builder.load_review(report))
+        self.assertEqual(set(approved["files"]), {"resource/ui/main_v2.ui", "resource/assets/reference.png",
+                                                 "native/libmpv-2.dll", "native/LICENSE.txt"})
+        self.assertNotIn(str(self.root), report.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(builder.BuildError, "fresh JSON"):
+            builder.prepare_review(ui, native, report)
+        staged = builder.stage_candidate_inputs(ui, native, self.root / "stage", approved)
+        self.assertEqual(builder.review_records(*staged), approved)
+        self.assertEqual(image.read_bytes(), b"synthetic reference")
+        self.assertTrue(all(src.is_relative_to(self.root / "stage") for src in
+                            (*staged[0].values(), *staged[1], *staged[2])))
+
+    def test_changed_reviewed_asset_or_native_refuses_stage(self):
+        ui, image, native = self.reviewed_inputs()
+        approved = builder.prepare_review(ui, native, self.root / "review.json")
+        image.write_bytes(b"changed resource")
+        with self.assertRaisesRegex(builder.BuildError, "differ from approved"):
+            builder.stage_candidate_inputs(ui, native, self.root / "stage", approved)
+        self.assertFalse((self.root / "stage").exists())
+        image.write_bytes(b"synthetic reference")
+        (native / "LICENSE.txt").write_text("changed notice", encoding="utf-8")
+        with self.assertRaisesRegex(builder.BuildError, "differ from approved"):
+            builder.stage_candidate_inputs(ui, native, self.root / "stage", approved)
+
+    def test_tampered_stage_refuses_build(self):
+        ui, image, native = self.reviewed_inputs()
+        approved = builder.prepare_review(ui, native, self.root / "review.json")
+        original_copy = builder.shutil.copy2
+        def corrupt(src, dest):
+            result = original_copy(src, dest)
+            if Path(dest).name == "reference.png":
+                Path(dest).write_bytes(b"forged")
+            return result
+        with patch.object(builder.shutil, "copy2", side_effect=corrupt):
+            with self.assertRaisesRegex(builder.BuildError, "Staged candidate inputs differ"):
+                builder.stage_candidate_inputs(ui, native, self.root / "stage", approved)
+        self.assertEqual(image.read_bytes(), b"synthetic reference")
+
+    def test_candidate_direct_build_requires_review(self):
+        ui, _, native = self.reviewed_inputs()
+        with self.assertRaisesRegex(builder.BuildError, "requires --approved-review"):
+            builder.build(ui, native, self.root / "candidate.zip")
+        self.assertFalse((self.root / "candidate.zip").exists())
+
+    def test_extra_native_input_requires_dedicated_review_folder(self):
+        ui, _, native = self.reviewed_inputs()
+        (native / "private.json").write_text("synthetic data")
+        with self.assertRaisesRegex(builder.BuildError, "dedicated flat"):
+            builder.prepare_review(ui, native, self.root / "review.json")
+        self.assertFalse((self.root / "review.json").exists())
+
+    def test_direct_builder_blocks_private_asset(self):
+        folder = self.root / "Media"
+        folder.mkdir()
+        (folder / "poster.png").write_bytes(b"synthetic private image")
+        ui = self.fake_ui('<property name="pixmap"><pixmap>../Media/poster.png</pixmap></property>')
+        with self.assertRaisesRegex(builder.BuildError, "Private/runtime"):
+            builder.ui_inputs(ui)
+
+    def test_windows_separators_and_case_collision(self):
+        folder = self.root / "assets"
+        folder.mkdir()
+        (folder / "reference.png").write_bytes(b"synthetic image")
+        ui = self.fake_ui('<property name="pixmap"><pixmap>..\\assets\\reference.png</pixmap></property>')
+        self.assertIn(Path("assets/reference.png"), builder.ui_inputs(ui))
+        # On Windows both spellings name the same file; on case-sensitive
+        # hosts create the second file, but the package destination collides.
+        (folder / "REFERENCE.png").write_bytes(b"synthetic image")
+        ui = self.fake_ui('<property name="pixmap"><pixmap>../assets/reference.png</pixmap></property>'
+                          '<property name="pixmap"><pixmap>../assets/REFERENCE.png</pixmap></property>')
+        with self.assertRaisesRegex(builder.BuildError, "Case-colliding"):
+            builder.ui_inputs(ui)
+
+    def test_installer_rejects_reviewed_payload_mismatch_even_when_resealed(self):
+        bundle = self.fake_bundle(fixture=False)
+        (bundle / "_internal/ui/main_v2.ui").write_bytes(b"altered")
+        with self.assertRaisesRegex(installer.InstallerError, "differs from approved"):
+            installer.seal_bundle(bundle, fixture=False)
+
+    def test_duplicate_review_keys_rejected(self):
+        path = self.root / "review.json"
+        path.write_text('{"schema":1,"schema":1,"kind":"omega-candidate-input-review","files":{}}')
+        with self.assertRaisesRegex(builder.BuildError, "Duplicate review key"):
+            builder.load_review(path)
 
     def test_source_runtime_root_unchanged(self):
         from omega.paths import APP_ROOT

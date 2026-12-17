@@ -1,5 +1,27 @@
 [
   {
+    "id": "WO-OMEGA-EXE-008",
+    "date": "2026-12-16",
+    "title": "Owner-reviewed candidate input snapshot and verification",
+    "area": "distribution",
+    "summary": "Require explicit input review for genuine candidate builds, stage exact reviewed UI images and native runtime, reject private/runtime asset paths and input substitution, verify bundled bytes and installer payload against review. Update authorized manual dispatch and private local build instructions.",
+    "files_changed": [
+      "packaging/build_windows.py",
+      "packaging/collect_original_ui.py",
+      "packaging/installer_windows.py",
+      "tests/test_windows_packaging.py",
+      ".github/workflows/windows-candidate.yml",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "README.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall and 29 packaging contract tests passed; other source/Windows qualification pending at commit"
+    ],
+    "notes": "WO-OMEGA-EXE-007 run 49995432242 passed 57/57 source regression and real frozen/installer synthetic evidence. Actual UI/runtime remain unavailable. No user data or candidate binary published; no application source changes."
+  },
+  {
     "id": "WO-OMEGA-EXE-007",
     "date": "2026-12-16",
     "title": "Original project migration preview and rollback",

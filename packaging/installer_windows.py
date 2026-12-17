@@ -84,6 +84,28 @@ def validate_payload(bundle: Path, seal: dict, *, fixture: bool) -> None:
                 build["backup_checks"]["frozen"] is not True or
                 build["backup_checks"]["fixture"] is not fixture):
             raise InstallerError("Unqualified bundle")
+        if not fixture:
+            review = build["approved_input_review"]
+            approved = review["files"]
+            recorded = {key: value for key, value in build["inputs"].items()
+                        if key.startswith(("resource/", "native/"))}
+            if (type(review["schema"]) is not int or review["schema"] != 1 or
+                    review["kind"] != "omega-candidate-input-review" or not isinstance(approved, dict) or
+                    "resource/ui/main_v2.ui" not in approved or
+                    set(recorded) != set(approved)):
+                raise InstallerError("Missing or mismatched approved candidate input review")
+            for logical, record in approved.items():
+                relative = logical.split("/", 1)[1]
+                if logical.startswith("resource/"):
+                    possible = ("_internal/" + relative,)
+                else:
+                    possible = ("_internal/native/" + relative, "native-notices/" + relative)
+                matches = [name for name in possible if name in files]
+                if (len(matches) != 1 or recorded[logical] != record["sha256"] or
+                        files[matches[0]] != record["sha256"] or
+                        type(record["bytes"]) is not int or
+                        (bundle / matches[0]).stat().st_size != record["bytes"]):
+                    raise InstallerError("Candidate payload differs from approved input review")
         if fixture and build.get("normal_startup_refused") is not True:
             raise InstallerError("Fixture did not refuse normal launch")
     except (OSError, KeyError, TypeError, ValueError) as exc:

@@ -28,23 +28,24 @@ From the Omega repo folder with Python 3.12 on Windows:
 
 ```text
 python -m pip install -r packaging/requirements-windows.txt
-python packaging/build_windows.py --check --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native"
-python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native"
+python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native" --prepare-review build/candidate-input-review.json
+# Review the actual Designer UI, referenced images, each runtime binary and license.
+# Inspect the private JSON review, then explicitly approve the exact input bytes:
+python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native" --approved-review build/candidate-input-review.json
 ```
 
 The builder produces `dist/Omega-windows-x64-candidate.zip` only after Windows
 frozen smoke verification. Unzip the **entire** Omega directory and double-click
 `Omega.exe`. The internal directory must stay alongside it. One-folder
 distribution is deliberate: Qt plugins and native playback dependencies can
-be inspected and diagnosed. No installer, publisher signature, or one-file
-bundle is promised yet.
+be inspected and diagnosed. A per-user installer is optional (see below); the build is unsigned, and no one-file bundle is promised.
 
 ## Remote build (GitHub Actions)
 
 The branch's source and packaging tests run separately from building. Once
 the workflow is available for manual dispatch and the reviewed UI is present
 in Git, use the `Omega Windows candidate` workflow with a reviewed HTTPS
-runtime ZIP URL and exact SHA-256. The ZIP must be flat and contain only
+runtime ZIP URL and exact SHA-256. The workflow creates a local input review bound to the owner-authorized checkout and pinned runtime, then requires that same manifest for packaging. The ZIP must be flat and contain only
 the required DLLs, optional FFmpeg executable, original license/notice files.
 Do not put credentials in the URL or private assets into a public repo or
 artifact; the workflow requires explicit authorization before artifact creation.
@@ -145,7 +146,7 @@ the build evidence, and derives a content-based candidate ID. This is a
 checksum, not an Authenticode signature or a semantic production version.
 
 ```text
-python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native" --installer-output dist/OmegaSetup.exe
+python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native" --approved-review build/candidate-input-review.json --installer-output dist/OmegaSetup.exe
 ```
 
 The candidate setup requires no administrator access. Each build gets a
@@ -299,3 +300,48 @@ The frozen backup qualification now also exercises the importer, legacy
 merge, actual LibraryManager/scanner discovery of original media roots,
 disabled-source retention, original-tree preservation and exact rollback,
 using temporary synthetic data only.
+
+
+### WO-OMEGA-EXE-008 — approved candidate input snapshot
+
+**Prefer a private local Windows build for the original Omega.** The reviewed
+Designer file and native runtime do not have to be committed or uploaded.
+Use the exact original `ui/main_v2.ui` path and a dedicated flat directory
+containing only the reviewed x64 libmpv DLL and dependencies, optional FFmpeg,
+and their original license/notice files. Do not point the runtime directory
+at the old project root or a general Downloads folder.
+
+The candidate CLI now requires an explicit two-step input gate:
+1. `--prepare-review build/candidate-input-review.json` inventories the exact
+   resource and native filenames, byte lengths and SHA-256 checksums without
+   producing an executable. Existing review files are never overwritten.
+   The JSON contains logical bundle-relative names, not absolute local paths.
+   It is not proof of copyright clearance, security or authenticity: inspect
+   the actual UI, assets, DLL origins and licenses before approving.
+2. `--approved-review build/candidate-input-review.json` approves those exact
+   input bytes for a build. Changed, extra, malformed or missing inputs fail
+   before freezing. Create a new review if the inputs change. The builder
+   copies only approved inputs into a disposable staging tree, revalidates
+   their file membership and hashes, and uses the staged copies. It verifies
+   the resulting resource, native binary and notice bytes; the manifest and
+   installer seal bind the payload to the approved review.
+
+All candidate UI validation paths now reject explicit image references in
+known private/runtime directories, links/junctions in selected paths and
+case-colliding bundle destinations. The ordinary candidate builder no longer
+relies on the separate UI collector to impose these restrictions. Native
+review rejects unrelated files/subdirectories, rather than collecting or
+silently ignoring them. A deliberately named asset can still contain sensitive
+content; neither path checks nor checksums can inspect the meaning of an image,
+text, or binary. Owner review remains essential. This is an integrity gate,
+not code signing, malware analysis, license verification or protection against
+a hostile local process. The approved review is included in candidate build
+evidence; do not share it publicly without reviewing its filenames.
+
+The GitHub manual-dispatch workflow prepares its review only after the explicit
+public-distribution authorization and checksum-pinned runtime fetch. It does
+not automatically publish the owner's local UI. The fixture path remains
+separate, marked non-distributable, and produces JSON evidence only.
+
+The actual original UI and reviewed native runtime remain missing from the
+repository; the genuine candidate path has not been executed with those inputs.

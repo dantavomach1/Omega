@@ -123,8 +123,10 @@ jobs:
           RUNTIME_ZIP_URL: ${{ inputs.runtime_zip_url }}
           RUNTIME_ZIP_SHA256: ${{ inputs.runtime_zip_sha256 }}
         run: python packaging/fetch_runtime.py "$env:RUNTIME_ZIP_URL" "$env:RUNTIME_ZIP_SHA256" build/native
+      - name: Bind authorized checkout and pinned runtime to local input review
+        run: python packaging/build_windows.py --ui ui/main_v2.ui --runtime-dir build/native --prepare-review build/candidate-input-review.json
       - name: Create and verify candidate
-        run: python packaging/build_windows.py --ui ui/main_v2.ui --runtime-dir build/native --installer-output dist/OmegaSetup.exe
+        run: python packaging/build_windows.py --ui ui/main_v2.ui --runtime-dir build/native --approved-review build/candidate-input-review.json --installer-output dist/OmegaSetup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Omega-windows-x64-candidate

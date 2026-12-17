@@ -27,6 +27,14 @@ REQUIRED_WIDGETS = {
     "searchPage": "QWidget", "navHomeBtn": "QPushButton",
     "navSearchBtn": "QPushButton", "navPlayerBtn": "QPushButton",
 }
+PRIVATE_PARTS = {
+    "media", "movies", "shows", "tv", "videos", "downloads", ".omega_cache",
+    "thumbnails", "logs", "secrets", "cache", "caches", ".cache", "config",
+    "build", "dist", ".git", ".venv", "venv", "__pycache__",
+}
+MAX_UI_BYTES = 150 * 1024 * 1024
+MAX_NATIVE_BYTES = 600 * 1024 * 1024
+REVIEW_SCHEMA = 1
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".svg", ".ico", ".bmp", ".webp", ".gif"}
 
 
@@ -46,10 +54,35 @@ def find_ui() -> Path:
     return REPO / "ui" / "main_v2.ui"
 
 
+def ensure_public_asset_path(relative: Path) -> None:
+    """Reject known private/runtime directories and Windows-ambiguous names."""
+    for part in relative.parts:
+        if (part.casefold() in PRIVATE_PARTS or part in {"", ".", ".."} or
+                part.endswith((".", " ")) or
+                any(c in part for c in '<>:"|?*') or
+                part.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL",
+                    *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}):
+            raise BuildError(f"Private/runtime or unsafe asset location is not eligible: {relative.as_posix()}")
+
+
+def reject_links(root: Path, relative: Path) -> None:
+    # Inspect each selected component before resolving; do not follow a
+    # junction or symlink to an unrelated/private directory.
+    current = root
+    for part in (None, *relative.parts):
+        if part is not None:
+            current = current / part
+        if current.is_symlink() or current.is_junction():
+            raise BuildError(f"Link/junction in selected input: {relative.as_posix()}")
+
+
 def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
     """Map only the original UI and its explicitly referenced local image files."""
     if not ui.is_file():
         raise BuildError(f"Original Qt Designer UI not found: {ui} (supply --ui)")
+    reject_links(ui.parent.parent, Path(ui.parent.name) / ui.name)
+    if ui.stat().st_size > MAX_UI_BYTES:
+        raise BuildError("Designer UI exceeds the input size limit")
     try:
         root = ET.parse(ui).getroot()
     except ET.ParseError as exc:
@@ -81,7 +114,15 @@ def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
     for ref in filter(None, refs):
         if ":" in ref or ref.startswith(("/", "\\")):
             raise BuildError(f"Unsupported absolute or Qt resource reference: {ref}")
-        rel = Path(ref)
+        # Normalize Windows Designer separators on non-Windows review hosts.
+        rel = Path(ref.replace("\\", "/"))
+        logical = Path(os.path.normpath(Path(ui.parent.name) / rel))
+        if logical.is_absolute() or ".." in logical.parts:
+            raise BuildError(f"Unsafe bundled asset destination: {ref}")
+        ensure_public_asset_path(logical)
+        # Check the original path as well as the normalized path (a link
+        # followed by .. must not escape the reviewed resource tree).
+        reject_links(ui.parent.parent, Path(ui.parent.name) / rel)
         source = (ui.parent / rel).resolve()
         if not source.is_relative_to(asset_root) or source.suffix.lower() not in IMAGE_SUFFIXES or not source.is_file():
             raise BuildError(f"UI image reference missing or outside reviewed resource tree: {ref}")
@@ -90,7 +131,14 @@ def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
         target = Path(os.path.normpath(target))
         if target.is_absolute() or ".." in target.parts:
             raise BuildError(f"Unsafe bundled asset destination: {ref}")
+        ensure_public_asset_path(target)
+        ensure_public_asset_path(source.relative_to(asset_root))
+        for old_target, old_source in mapping.items():
+            if old_target.as_posix().casefold() == target.as_posix().casefold() and (old_target.as_posix() != target.as_posix() or old_source != source):
+                raise BuildError(f"Case-colliding UI asset destination: {ref}")
         mapping[target] = source
+    if sum(path.stat().st_size for path in mapping.values()) > MAX_UI_BYTES:
+        raise BuildError("UI resources exceed the input size limit")
     return mapping
 
 
@@ -112,22 +160,115 @@ def pe_machine(path: Path) -> int:
 def native_inputs(directory: Path, *, fixture: bool = False) -> tuple[list[Path], list[Path]]:
     if not directory.is_dir():
         raise BuildError(f"Native runtime directory not found: {directory} (supply --runtime-dir)")
+    if directory.is_symlink() or directory.is_junction():
+        raise BuildError("Native runtime directory cannot be a link/junction")
     binaries = sorted(p for p in directory.iterdir() if p.is_file() and
                       (p.suffix.lower() == ".dll" or p.name.lower() == "ffmpeg.exe"))
     mpv = [p for p in binaries if p.name.lower() in MPV_NAMES]
     if len(mpv) != 1:
         raise BuildError("Provide exactly one supported x64 libmpv DLL in a dedicated runtime directory")
     for binary in binaries:
-        if binary.is_symlink():
+        if binary.is_symlink() or binary.is_junction():
             raise BuildError(f"Native binary cannot be a symlink: {binary.name}")
         if pe_machine(binary) != 0x8664:
             raise BuildError(f"Expected x64 Windows binary: {binary.name}")
     notices = sorted(p for p in directory.iterdir() if p.is_file() and
                      p.name.lower().startswith(("license", "copying", "notice")) and
                      p.suffix.lower() in {".txt", ".md", ""})
-    if (not fixture and not notices) or any(p.is_symlink() for p in notices):
+    if (not fixture and not notices) or any(p.is_symlink() or p.is_junction() for p in notices):
         raise BuildError("Provide original native runtime license/notice files alongside binaries")
     return binaries, notices
+
+
+def review_records(assets: dict[Path, Path], binaries: list[Path], notices: list[Path]) -> dict:
+    entries = [(f"resource/{target.as_posix()}", src) for target, src in assets.items()]
+    entries += [(f"native/{src.name}", src) for src in (*binaries, *notices)]
+    if len({key.casefold() for key, _ in entries}) != len(entries):
+        raise BuildError("Case-colliding reviewed input names")
+    if sum(src.stat().st_size for src in (*binaries, *notices)) > MAX_NATIVE_BYTES:
+        raise BuildError("Native runtime exceeds the input size limit")
+    records = {}
+    for key, src in sorted(entries):
+        before = src.stat()
+        digest = sha256(src)
+        after = src.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise BuildError(f"Input changed while hashing: {key}")
+        records[key] = {"bytes": after.st_size, "sha256": digest}
+    return {"schema": REVIEW_SCHEMA, "kind": "omega-candidate-input-review", "files": records}
+
+
+def candidate_inputs(ui: Path, native: Path):
+    assets = ui_inputs(ui)
+    binaries, notices = native_inputs(native)
+    allowed = {*binaries, *notices}
+    # The owner must provide a dedicated, flat review directory. Do not scan a
+    # project root or silently ignore unreviewed extras in this directory.
+    if set(native.iterdir()) != allowed:
+        raise BuildError("Use a dedicated flat native runtime directory containing only required DLLs, optional FFmpeg and original notices")
+    for path in allowed:
+        ensure_public_asset_path(Path(path.name))
+    return assets, binaries, notices
+
+
+def prepare_review(ui: Path, native: Path, output: Path) -> dict:
+    if output.suffix.lower() != ".json" or output.exists() or output.is_symlink():
+        raise BuildError("Choose a fresh JSON review path")
+    records = review_records(*candidate_inputs(ui, native))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8") as stream:
+        json.dump(records, stream, indent=2)
+    return records
+
+
+def load_review(path: Path) -> dict:
+    if not path.is_file() or path.stat().st_size > 1024 * 1024:
+        raise BuildError("Review file is missing or oversized")
+    def unique(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise BuildError("Duplicate review key")
+            result[key] = value
+        return result
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+        if (not isinstance(result, dict) or set(result) != {"schema", "kind", "files"} or
+                type(result["schema"]) is not int or result["schema"] != REVIEW_SCHEMA or
+                result["kind"] != "omega-candidate-input-review" or not isinstance(result["files"], dict)):
+            raise BuildError("Unsupported review manifest")
+        for key, record in result["files"].items():
+            if (not isinstance(record, dict) or set(record) != {"bytes", "sha256"} or
+                    type(record["bytes"]) is not int or record["bytes"] < 0 or
+                    not isinstance(record["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])):
+                raise BuildError("Malformed review record")
+        return result
+    except (UnicodeError, ValueError) as exc:
+        raise BuildError("Invalid JSON input review") from exc
+
+
+def stage_candidate_inputs(ui: Path, native: Path, stage: Path, approved: dict):
+    """Copy only reviewed inputs to the build's disposable, isolated tree."""
+    assets, binaries, notices = candidate_inputs(ui, native)
+    if review_records(assets, binaries, notices) != approved:
+        raise BuildError("Candidate inputs differ from approved review; inspect and prepare a new review")
+    for target, src in assets.items():
+        dest = stage / "resources" / target
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+    native_stage = stage / "native-inputs"
+    native_stage.mkdir()
+    for src in (*binaries, *notices):
+        shutil.copy2(src, native_stage / src.name)
+    # Re-parse the copied UI and validate native PE architecture, then compare
+    # every staged byte against the approved review. No original paths are passed
+    # to PyInstaller for candidate resource/native inputs.
+    copied = candidate_inputs(stage / "resources/ui/main_v2.ui", native_stage)
+    if review_records(*copied) != approved:
+        raise BuildError("Staged candidate inputs differ from approved review")
+    if review_records(*candidate_inputs(ui, native)) != approved:
+        raise BuildError("Original candidate inputs changed while staging; review again")
+    return copied
 
 
 def source_inputs() -> list[Path]:
@@ -142,9 +283,16 @@ def source_inputs() -> list[Path]:
 
 
 def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
-          installer_output: Path | None = None) -> None:
-    assets = ui_inputs(ui, fixture=fixture)
-    binaries, notices = native_inputs(native, fixture=fixture)
+          installer_output: Path | None = None, approved_review: dict | None = None) -> None:
+    if fixture:
+        assets = ui_inputs(ui, fixture=True)
+        binaries, notices = native_inputs(native, fixture=True)
+    else:
+        if approved_review is None:
+            raise BuildError("Candidate build requires --approved-review; prepare and inspect the input review first")
+        assets, binaries, notices = candidate_inputs(ui, native)
+        if review_records(assets, binaries, notices) != approved_review:
+            raise BuildError("Candidate inputs differ from approved review; inspect and prepare a new review")
     if sys.platform != "win32" or struct.calcsize("P") != 8:
         raise BuildError("Actual Windows x64 build requires 64-bit Python on Windows")
     if fixture and output.suffix.lower() != ".json":
@@ -165,6 +313,8 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
     with tempfile.TemporaryDirectory(prefix="omega-build-") as work:
         root = Path(work).resolve()
         product = "OmegaPackagingProbe" if fixture else "Omega"
+        if not fixture:
+            assets, binaries, notices = stage_candidate_inputs(ui, native, root, approved_review)
         stage = root / "stage"
         for src in sources:
             dest = stage / "omega" / src.relative_to(REPO)
@@ -180,7 +330,8 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
             # Data name is preserved by PyInstaller, so stage it under the target name.
             staged = root / "resources" / target
             staged.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, staged)
+            if fixture:
+                shutil.copy2(source, staged)
             args += ["--add-data", f"{staged}{os.pathsep}{target.parent.as_posix()}"]
         if fixture:
             marker = root / "PACKAGING_PROBE_ONLY"
@@ -194,6 +345,9 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
         exe = bundle / f"{product}.exe"
         if pe_machine(exe) != 0x8664:
             raise BuildError("Output executable is not Windows x64")
+        for target, resource in assets.items():
+            if sha256(bundle / "_internal" / target) != sha256(resource):
+                raise BuildError(f"UI resource changed during packaging: {target.as_posix()}")
         for native_file in binaries:
             if sha256(bundle / "_internal" / "native" / native_file.name) != sha256(native_file):
                 raise BuildError(f"Native file changed during packaging: {native_file.name}")
@@ -201,6 +355,8 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
         license_dir.mkdir()
         for notice in notices:
             shutil.copy2(notice, license_dir / notice.name)
+            if sha256(license_dir / notice.name) != sha256(notice):
+                raise BuildError(f"Notice changed during packaging: {notice.name}")
         report = root / "self-test.json"
         env = os.environ.copy()
         env.update({"LOCALAPPDATA": str(root / "isolated-data"), "QT_QPA_PLATFORM": "offscreen"})
@@ -256,15 +412,20 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
             "backup_checks": backup_result,
             "python": sys.version.split()[0], "dependencies": dependencies,
             "inputs": {
-                **{f"source/{p.relative_to(REPO).as_posix()}": sha256(p) for p in sources},
+                **{f"source/{p.relative_to(REPO).as_posix()}": sha256(stage / "omega" / p.relative_to(REPO)) for p in sources},
                 **{f"resource/{p.as_posix()}": sha256(src) for p, src in assets.items()},
                 **{f"native/{p.name}": sha256(p) for p in (*binaries, *notices)},
-                "packaging/omega_entry.py": sha256(REPO / "packaging" / "omega_entry.py"),
+                "packaging/omega_entry.py": sha256(entry),
                 "packaging/build_windows.py": sha256(Path(__file__)),
             },
             "ffmpeg_bundled": any(p.name.lower() == "ffmpeg.exe" for p in binaries),
             "exe_sha256": sha256(exe),
         }
+        if not fixture:
+            # Bind the build's checked inputs to the exact owner-approved review.
+            manifest["approved_input_review"] = approved_review
+            if review_records(assets, binaries, notices) != approved_review:
+                raise BuildError("Candidate input snapshot changed during build")
         if fixture:
             # A fixture may never produce a distributable executable archive.
             refusal = subprocess.run([str(exe)], cwd=root, env=env, check=False, timeout=20)
@@ -308,7 +469,10 @@ def main() -> int:
     parser.add_argument("--runtime-dir", type=Path, default=REPO.parent / "native")
     parser.add_argument("--output", type=Path, default=REPO / "dist" / "Omega-windows-x64-candidate.zip")
     parser.add_argument("--installer-output", type=Path, help="Optional verified-bundle Inno Setup candidate")
-    parser.add_argument("--check", action="store_true", help="Audit inputs without building (any OS)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Audit inputs without building (any OS)")
+    mode.add_argument("--prepare-review", type=Path, metavar="FRESH_JSON", help="Write private input hashes for review, without building")
+    mode.add_argument("--approved-review", type=Path, metavar="REVIEW_JSON", help="Approve these exact reviewed inputs for a local candidate build")
     args = parser.parse_args()
     errors = []
     for check, value in ((ui_inputs, args.ui), (native_inputs, args.runtime_dir)):
@@ -320,11 +484,19 @@ def main() -> int:
         for error in errors:
             print(f"BLOCKED: {error}", file=sys.stderr)
         return 2
-    if args.check:
-        print("Input preflight passed; executable build and Windows runtime tests not performed.")
-        return 0
     try:
-        build(args.ui, args.runtime_dir, args.output, installer_output=args.installer_output)
+        if args.check:
+            candidate_inputs(args.ui, args.runtime_dir)
+            print("Input preflight passed; executable build and Windows runtime tests not performed.")
+            return 0
+        if args.prepare_review:
+            report = prepare_review(args.ui, args.runtime_dir, args.prepare_review)
+            print(f"Review written: {args.prepare_review} ({len(report['files'])} inputs). No executable built or files uploaded.")
+            return 0
+        if not args.approved_review:
+            raise BuildError("Prepare and inspect an input review, then use --approved-review REVIEW_JSON")
+        build(args.ui, args.runtime_dir, args.output, installer_output=args.installer_output,
+              approved_review=load_review(args.approved_review))
     except (RuntimeError, OSError, subprocess.SubprocessError, importlib.metadata.PackageNotFoundError) as exc:
         print(f"BUILD FAILED: {exc}", file=sys.stderr)
         return 1
