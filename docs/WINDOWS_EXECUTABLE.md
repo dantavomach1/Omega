@@ -207,3 +207,55 @@ also exercises the same shared lock with two separately installed fixture
 release executable paths. These are not real owner-data, physical power-loss
 or real GPU crash tests. Full offline user-data backup/restore and cross-schema
 rollback still require a separate qualification pass.
+
+
+### WO-OMEGA-EXE-006 — local data maintenance
+
+The candidate installer adds a release-specific **Data Maintenance** Start
+Menu shortcut (or run `Omega.exe --maintenance`). This separate native
+window can create a private backup ZIP, verify one, restore managed state
+with explicit confirmation, or recover an interrupted restore. Close Omega
+and any source/pre-lock releases beforehand; cooperating frozen releases
+share the same OS lock for maintenance and normal startup.
+
+The version-1 snapshot covers explicitly enumerated library JSON and
+legacy source lists, profiles and last-good profile, home and segment-skip
+state, shuffle/feedback/history, known metadata JSON, and bounded existing
+library recovery JSON matching the repository's backup filename convention.
+Files are copied byte-for-byte, not parsed/reformatted during backup.
+It excludes movies, shows, artwork/image/video files, thumbnails, arbitrary
+cache files, profile quarantine copies, logs, runtime locks, executable
+files, environment tokens and secret directories. Referenced file paths
+remain unchanged; source availability and custom assets must be reviewed
+separately. This is a **managed-state backup**, not a complete disk backup.
+
+Each archive contains a versioned manifest listing SHA-256 and byte length
+of every entry. Verification rejects mismatched or extra entries, path
+traversal, duplicate/case-colliding names, unsupported members and over-limit
+data. Limits are 128 managed files, 128 MiB per file, 512 MiB total payload.
+Limits fail explicitly rather than truncating. Hashes establish integrity,
+not source authenticity; archives are NOT encrypted and may contain sensitive
+library titles, paths, profile names and settings. Store them privately on
+a separate drive, and never upload them automatically.
+
+Restore requires a valid supported snapshot, structurally readable JSON
+and an explicit user confirmation. Existing managed files missing from
+the archive are removed from live state only after an exact verified
+pre-restore ZIP is saved in `%LOCALAPPDATA%\Omega\backups`. Unmanaged files
+are not touched. A durable restore journal fences normal app startup
+before any state mutation. Regular restore failures attempt exact rollback;
+forced termination leaves the journal and requires the Maintenance window's
+Recover interrupted restore button. Recovery verifies the recorded rollback
+archive and restores its exact bytes before clearing the journal. Do not
+delete the journal to bypass recovery. Rollback archives remain local.
+This does not certify compatibility with future data schemas or physical
+power-loss durability. Old executables that lack the restore fence must
+remain closed.
+
+The frozen `--backup-test REPORT_JSON` exercises backup, restore and a real
+child process forcibly terminated after writing a changed library file;
+normal startup must refuse the incomplete transaction, and recovery must
+restore the exact original managed bytes. The test also opens the actual
+native maintenance window offscreen and checks the recovery-button state.
+All fixtures are temporary and no private data is used. Candidate publication
+requires the backup report in addition to the runtime/startup checks.

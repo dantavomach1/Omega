@@ -1,5 +1,30 @@
 [
   {
+    "id": "WO-OMEGA-EXE-006",
+    "date": "2026-12-16",
+    "title": "Managed-state snapshots and interruption-safe restoration",
+    "area": "distribution",
+    "summary": "Add explicit allowlisted private ZIP snapshots with exact file hashes, confirmation-gated restoration, verified rollback archive and durable pending-restore fence, plus standalone native maintenance window and release shortcut. Require frozen process termination midway through actual restore and exact recovery evidence. Correct runtime-test success marking to follow temporary directory cleanup.",
+    "files_changed": [
+      "app/state_backup.py",
+      "app/maintenance.py",
+      "app/runtime_session.py",
+      "packaging/omega_entry.py",
+      "packaging/build_windows.py",
+      "packaging/installer_windows.py",
+      "tests/test_state_backup.py",
+      "tests/test_windows_packaging.py",
+      ".github/workflows/windows-candidate.yml",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall passed; 12 backup, 7 runtime, 20 packaging, 3 tuning tests passed; Windows frozen qualification pending at commit"
+    ],
+    "notes": "WO-OMEGA-EXE-005 Windows run 49976864993 passed 37/37 regression plus actual frozen and installed-release process locks. No controller/GUI replacement, library schema changes or real user data. Backup scope excludes media/artwork, private credentials, logs and arbitrary caches. No source migration yet."
+  },
+  {
     "id": "WO-OMEGA-EXE-005",
     "date": "2026-12-16",
     "title": "Frozen single-instance ownership, session diagnostics and profile recovery",

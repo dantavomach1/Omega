@@ -296,6 +296,21 @@ def runtime_probe_child(mode: str) -> int:
             (directory / "authorization").read_text(encoding="ascii") != token):
         return 65
     root = directory / "OmegaTest"
+    if mode == "restore-hold":
+        # Test-only injection, never used by normal app or maintenance startup.
+        from omega.app import state_backup
+        from omega.app.state_io import atomic_write_bytes
+
+        def interrupt_after_first_file(data_root, files):
+            name = "Media/library.json"
+            atomic_write_bytes(state_backup.safe_path(data_root, name), files[name])
+            (directory / "restore-ready").write_text("ready", encoding="ascii")
+            time.sleep(60)
+            raise RuntimeError("Fixture should have been terminated")
+        state_backup.apply_state = interrupt_after_first_file
+        state_backup.restore_backup(root, directory / "restore-input.zip", confirmed=True)
+        return 2
+
     def launch():
         if mode == "hold":
             print("synthetic owner active", flush=True)
@@ -411,8 +426,102 @@ def runtime_test(report: Path) -> int:
             if not list(profile.parent.glob(profile.name + ".corrupt-*")):
                 raise RuntimeError("Malformed profile was not preserved")
             result["checks"].append("profile_last_good_recovery_and_corrupt_original_preserved")
-            result["passed"] = True
+        result["passed"] = True
     except Exception:
+        result["passed"] = False
+        result["error"] = traceback.format_exc()
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return 0 if result["passed"] else 1
+
+
+def backup_test(report: Path) -> int:
+    """Real frozen backup/restore, termination mid-transaction and recovery."""
+    from omega.app import state_backup as backup
+    from omega.app.runtime_session import InstanceBusy, RESTORE_PENDING, data_root_lock, run_guarded
+    from omega.app.state_io import atomic_write_bytes
+    frozen = bool(getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"))
+    result = {"passed": False, "frozen": frozen,
+              "fixture": frozen and (Path(sys._MEIPASS) / "PACKAGING_PROBE_ONLY").is_file(), "checks": []}
+    try:
+        if not frozen:
+            raise RuntimeError("Backup qualification requires a frozen executable")
+        with tempfile.TemporaryDirectory(prefix="omega-runtime-probe-") as directory:
+            fixture = Path(directory).resolve()
+            root = fixture / "OmegaTest"
+            token = uuid.uuid4().hex
+            (fixture / "authorization").write_text(token, encoding="ascii")
+            original = {"Media/library.json": b'{"titles":[],"fixture":1}',
+                        "Media/.omega_cache/profiles.json": b'{"profiles":[{"id":"fixture","state":{}}]}',
+                        "config/sources.json": b'{"sources":[]}'}
+            desired = dict(original)
+            desired["Media/library.json"] = b'{"titles":[],"fixture":2}'
+            desired.pop("config/sources.json")
+            for name, data in original.items():
+                atomic_write_bytes(root / name, data)
+            unrelated = root / "Media" / "fixture-unmanaged.bin"
+            unrelated.write_bytes(b"synthetic unrelated bytes")
+            archive = fixture / "before.zip"
+            backup.make_backup(root, archive)
+            if backup.verify_archive(archive)[1] != original:
+                raise RuntimeError("Snapshot did not contain exact managed bytes")
+            result["checks"].append("allowlisted_archive_exact_bytes_verified")
+            input_zip = fixture / "restore-input.zip"
+            backup.publish_archive(input_zip, desired)
+            with data_root_lock(root):
+                try:
+                    backup.restore_backup(root, input_zip, confirmed=True)
+                except InstanceBusy:
+                    pass
+                else:
+                    raise RuntimeError("Backup restore did not respect the shared lock")
+            result["checks"].append("restore_refused_while_data_root_owned")
+            env = dict(os.environ, OMEGA_RUNTIME_PROBE_ROOT=str(fixture), OMEGA_RUNTIME_PROBE_TOKEN=token)
+            env.pop("TMDB_READ_TOKEN", None)
+            child = subprocess.Popen([sys.executable, "--runtime-probe", "restore-hold"], env=env, cwd=fixture)
+            try:
+                deadline = time.monotonic() + 20
+                while not (fixture / "restore-ready").exists():
+                    if child.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("Restore interruption fixture did not reach first write")
+                    time.sleep(0.05)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=15)
+            if (root / "Media/library.json").read_bytes() != desired["Media/library.json"]:
+                raise RuntimeError("Fixture did not reach a genuinely changed state")
+            if run_guarded(root, lambda: 0, lambda *args: None) != RESTORE_PENDING:
+                raise RuntimeError("Normal startup did not block on incomplete restore")
+            os.environ["QT_QPA_PLATFORM"] = "offscreen"
+            from PySide6.QtWidgets import QApplication, QPushButton
+            from omega.app.maintenance import MaintenanceWindow
+            app = QApplication([])
+            maintenance = MaintenanceWindow(root)
+            maintenance.show()
+            app.processEvents()
+            if (not maintenance.isVisible() or not maintenance.recover_button.isEnabled() or
+                    len(maintenance.findChildren(QPushButton)) != 4):
+                raise RuntimeError("Maintenance window did not expose pending restore recovery")
+            backup.recover_pending(root)
+            maintenance.refresh_status()
+            if maintenance.recover_button.isEnabled():
+                raise RuntimeError("Maintenance window did not reflect resolved recovery")
+            maintenance.close()
+            app.quit()
+            result["checks"].append("native_maintenance_window_shows_pending_and_resolved_recovery")
+            if backup.inventory(root) != original:
+                raise RuntimeError("Interrupted transaction failed exact rollback")
+            result["checks"].append("forced_process_exit_blocks_startup_and_recovers_exact_prior_state")
+            restored = backup.restore_backup(root, input_zip, confirmed=True)
+            if (backup.inventory(root) != desired or unrelated.read_bytes() != b"synthetic unrelated bytes" or
+                    backup.verify_archive(Path(restored["rollback"]))[1] != original):
+                raise RuntimeError("Exact managed restore or preserved original state failed")
+            result["checks"].append("verified_exact_restore_with_pre_restore_backup_and_unmanaged_file_preserved")
+        result["checks"].append("temporary_fixture_cleanup_completed")
+        result["passed"] = True
+    except Exception:
+        result["passed"] = False
         result["error"] = traceback.format_exc()
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -432,16 +541,20 @@ def run() -> int:
     modes.add_argument("--self-test", type=Path, metavar="REPORT_JSON")
     modes.add_argument("--startup-test", type=Path, metavar="REPORT_JSON")
     modes.add_argument("--runtime-test", type=Path, metavar="REPORT_JSON")
-    modes.add_argument("--runtime-probe", choices=("hold", "clean", "failure", "callback"), help=argparse.SUPPRESS)
+    modes.add_argument("--backup-test", type=Path, metavar="REPORT_JSON")
+    modes.add_argument("--maintenance", action="store_true")
+    modes.add_argument("--runtime-probe", choices=("hold", "clean", "failure", "callback", "restore-hold"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.runtime_probe:
         return runtime_probe_child(args.runtime_probe) if getattr(sys, "frozen", False) else 65
-    if args.runtime_test:
+    if args.runtime_test or args.backup_test:
         with open(os.devnull, "w", encoding="utf-8") as sink:
             if sys.stdout is None:
                 sys.stdout = sink
             if sys.stderr is None:
                 sys.stderr = sink
+            if args.backup_test:
+                return backup_test(args.backup_test.resolve())
             return runtime_test(args.runtime_test.resolve())
     if args.self_test or args.startup_test:
         if not getattr(sys, "frozen", False):
@@ -462,6 +575,10 @@ def run() -> int:
     from omega.paths import APP_ROOT, RESOURCE_ROOT, ensure_mpv_dll_on_path
     if (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file():
         return 64
+
+    if args.maintenance:
+        from omega.app.maintenance import run_maintenance
+        return run_maintenance(APP_ROOT)
 
     from omega.app.runtime_session import run_guarded
 

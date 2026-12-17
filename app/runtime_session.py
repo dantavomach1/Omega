@@ -21,6 +21,7 @@ import uuid
 from omega.app.state_io import atomic_write_json
 
 ALREADY_RUNNING = 75
+RESTORE_PENDING = 76
 SESSION_STATES = {"active", "clean", "failed", "completed_with_errors"}
 
 
@@ -81,11 +82,20 @@ def read_previous(journal: Path) -> tuple[str, str | None]:
         return "unknown", None
 
 
+def pending_restore_path(root: Path) -> Path:
+    return root / "runtime" / "restore-pending.json"
+
+
 def run_guarded(root: Path, launch: Callable[[], int | None],
                 notify: Callable[[str, str], None]) -> int:
     """Own the data root for the entire application invocation, including shutdown."""
     try:
         with data_root_lock(root):
+            if pending_restore_path(root).exists():
+                notify("Omega restore recovery required",
+                       "An interrupted data restore is recorded. Open Omega Data Maintenance "
+                       "and select Recover interrupted restore before starting Omega.")
+                return RESTORE_PENDING
             return _run_owned(root, launch, notify)
     except InstanceBusy:
         notify("Omega is already running",

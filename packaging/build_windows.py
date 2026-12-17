@@ -236,6 +236,16 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
                 not recovery_result.get("frozen") or recovery_result.get("fixture") != fixture):
             raise BuildError(f"Frozen recovery check failed: {recovery_result}")
         shutil.copy2(recovery_report, bundle / "runtime-test.json")
+        backup_report = root / "backup-test.json"
+        backup_run = subprocess.run([str(exe), "--backup-test", str(backup_report)], cwd=root,
+                                    env=env, check=False, timeout=120)
+        if not backup_report.is_file():
+            raise BuildError(f"Frozen backup check produced no report (exit {backup_run.returncode})")
+        backup_result = json.loads(backup_report.read_text(encoding="utf-8"))
+        if (backup_run.returncode or not backup_result.get("passed") or
+                not backup_result.get("frozen") or backup_result.get("fixture") != fixture):
+            raise BuildError(f"Frozen backup check failed: {backup_result}")
+        shutil.copy2(backup_report, bundle / "backup-test.json")
         manifest = {
             "status": "probe_frozen_smoke_passed" if fixture else "candidate_frozen_smoke_passed",
             "fixture": fixture,
@@ -243,6 +253,7 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
             "runtime_checks": result,
             "startup_checks": startup_result,
             "recovery_checks": recovery_result,
+            "backup_checks": backup_result,
             "python": sys.version.split()[0], "dependencies": dependencies,
             "inputs": {
                 **{f"source/{p.relative_to(REPO).as_posix()}": sha256(p) for p in sources},

@@ -31,3 +31,5 @@
 - WO-OMEGA-EXE-004 adds side-by-side releases and payload seals. Binary rollback does not reverse data-schema migrations. Real candidate installation, signing/SmartScreen and owner-library data migration remain unqualified; do not run multiple releases against one library.
 
 - WO-OMEGA-EXE-005 adds lock-aware frozen session ownership, separate crash logs and last-good profile recovery. Pre-lock releases/source launches, physical power loss, complete user-data backup/restore and cross-schema migration remain outside this qualification.
+
+- WO-OMEGA-EXE-006 implements allowlisted managed-state backup/restore and interrupted-restore fencing. Archives are private, unencrypted and not signed; media, external custom art, arbitrary caches and quarantine files are excluded. Future schema compatibility, source-tree migration, real owner-data verification and physical power-loss recovery remain unqualified.

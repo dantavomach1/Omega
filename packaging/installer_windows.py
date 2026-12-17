@@ -79,7 +79,10 @@ def validate_payload(bundle: Path, seal: dict, *, fixture: bool) -> None:
                         build[key]["frozen"] is True for key in ("runtime_checks", "startup_checks")) or
                 build["recovery_checks"]["passed"] is not True or
                 build["recovery_checks"]["frozen"] is not True or
-                build["recovery_checks"]["fixture"] is not fixture):
+                build["recovery_checks"]["fixture"] is not fixture or
+                build["backup_checks"]["passed"] is not True or
+                build["backup_checks"]["frozen"] is not True or
+                build["backup_checks"]["fixture"] is not fixture):
             raise InstallerError("Unqualified bundle")
         if fixture and build.get("normal_startup_refused") is not True:
             raise InstallerError("Fixture did not refuse normal launch")
@@ -117,6 +120,10 @@ def render_script(bundle: Path, output: Path, seal: dict, *, fixture: bool,
         destination = inno_literal(str(fixture_root / "Programs" / product / "releases" / rid))
     else:
         destination = r"{localappdata}\Programs\Omega\releases" + "\\" + rid
+    maintenance_icon = "" if fixture else (
+        f'Name: "{{userprograms}}\\{product}\\{label} Data Maintenance"; '
+        f'Filename: "{{app}}\\{product}.exe"; Parameters: "--maintenance"; WorkingDir: "{{app}}"\n'
+    )
     return f"""[Setup]
 AppId={product}-{rid}
 AppName={label}
@@ -139,7 +146,7 @@ UninstallDisplayIcon={{app}}\\{product}.exe
 Source: "{inno_literal(str(bundle))}\\*"; DestDir: "{{app}}"; Flags: recursesubdirs createallsubdirs ignoreversion
 [Icons]
 Name: "{{userprograms}}\\{product}\\{label}"; Filename: "{{app}}\\{product}.exe"; WorkingDir: "{{app}}"
-[Code]
+{maintenance_icon}[Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
