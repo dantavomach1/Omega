@@ -119,6 +119,82 @@ class WindowsPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(builder.BuildError, "qrc"):
             builder.ui_inputs(ui)
 
+    def qrc_fixture(self, *, qrc_text=None, ref=":/covers/poster.png"):
+        ui = self.fake_ui(f'<property name="pixmap"><pixmap resource="../resources.qrc">{ref}</pixmap></property>')
+        ui.write_text(ui.read_text().replace("</ui>", '<resources><include location="../resources.qrc"/></resources></ui>'))
+        qrc = self.root / "resources.qrc"
+        qrc.write_text(qrc_text or '<!DOCTYPE RCC><RCC version="1.0"><qresource prefix="/covers">'
+                       '<file alias="poster.png">poster.png</file></qresource></RCC>', encoding="utf-8")
+        image = self.root / "poster.png"
+        image.write_bytes(b"synthetic image")
+        return ui, qrc, image
+
+    def test_qrc_inputs_preserve_original_bytes_and_aliases(self):
+        ui, qrc, image = self.qrc_fixture()
+        original = (ui.read_bytes(), qrc.read_bytes(), image.read_bytes())
+        groups = {}
+        assets = builder.ui_inputs(ui, qrc_resources=groups)
+        self.assertEqual(assets, {Path("ui/main_v2.ui"): ui, Path("resources.qrc"): qrc,
+                                  Path("poster.png"): image})
+        self.assertEqual(groups, {Path("resources.qrc"): {":/covers/poster.png": Path("poster.png")}})
+        report = self.root / "review.zip"
+        collector.collect(ui, report)
+        with zipfile.ZipFile(report) as archive:
+            self.assertEqual(archive.read("ui/main_v2.ui"), original[0])
+            self.assertEqual(archive.read("resources.qrc"), original[1])
+            self.assertEqual(archive.read("poster.png"), original[2])
+        self.assertEqual((ui.read_bytes(), qrc.read_bytes(), image.read_bytes()), original)
+
+    def test_qrc_root_prefix_and_qrc_url(self):
+        ui, _, _ = self.qrc_fixture(
+            qrc_text='<RCC><qresource prefix="/"><file>poster.png</file></qresource></RCC>',
+            ref="qrc:/poster.png")
+        groups = {}
+        builder.ui_inputs(ui, qrc_resources=groups)
+        self.assertEqual(groups[Path("resources.qrc")], {":/poster.png": Path("poster.png")})
+
+    def test_qrc_missing_virtual_reference_rejected(self):
+        ui, _, _ = self.qrc_fixture(ref=":/covers/not-present.png")
+        with self.assertRaisesRegex(builder.BuildError, "Unresolved Qt resource"):
+            builder.ui_inputs(ui)
+
+    def test_qrc_path_escape_and_private_image_rejected(self):
+        media = self.root / "Media"
+        media.mkdir()
+        (media / "private.png").write_bytes(b"private fixture")
+        ui, qrc, _ = self.qrc_fixture(qrc_text='<RCC><qresource><file alias="poster.png">'
+                                              'Media/private.png</file></qresource></RCC>')
+        with self.assertRaisesRegex(builder.BuildError, "Private/runtime"):
+            builder.ui_inputs(ui)
+        qrc.write_text('<RCC><qresource><file alias="poster.png">../outside.png</file></qresource></RCC>')
+        with self.assertRaisesRegex(builder.BuildError, "Unsafe bundled"):
+            builder.ui_inputs(ui)
+
+    def test_duplicate_qrc_names_and_custom_dtd_rejected(self):
+        ui, qrc, _ = self.qrc_fixture(qrc_text='<RCC><qresource prefix="/covers">'
+               '<file alias="poster.png">poster.png</file><file alias="POSTER.png">poster.png</file>'
+               '</qresource></RCC>')
+        with self.assertRaisesRegex(builder.BuildError, "Duplicate qrc"):
+            builder.ui_inputs(ui)
+        qrc.write_text('<!DOCTYPE RCC SYSTEM "external.dtd"><RCC><qresource><file>poster.png</file></qresource></RCC>')
+        with self.assertRaisesRegex(builder.BuildError, "Unsupported qrc XML"):
+            builder.ui_inputs(ui)
+
+    def test_qrc_descriptor_and_image_bound_to_review(self):
+        ui, qrc, image = self.qrc_fixture()
+        native = self.root / "native"
+        native.mkdir()
+        self.fake_pe("libmpv-2.dll").replace(native / "libmpv-2.dll")
+        (native / "LICENSE.txt").write_text("synthetic notice")
+        approved = builder.prepare_review(ui, native, self.root / "review.json")
+        self.assertIn("resource/resources.qrc", approved["files"])
+        self.assertIn("resource/poster.png", approved["files"])
+        staged = builder.stage_candidate_inputs(ui, native, self.root / "stage", approved)
+        self.assertEqual(staged[0][Path("resources.qrc")].read_bytes(), qrc.read_bytes())
+        qrc.write_text(qrc.read_text() + "\n")
+        with self.assertRaisesRegex(builder.BuildError, "differ from approved"):
+            builder.stage_candidate_inputs(ui, native, self.root / "second-stage", approved)
+
     def fake_pe(self, name, machine=0x8664):
         binary = self.root / name
         data = bytearray(0x86)
@@ -194,11 +270,16 @@ class WindowsPackagingTests(unittest.TestCase):
             (internal / "PACKAGING_PROBE_ONLY").write_text("synthetic fixture")
         exe = bundle / ("OmegaPackagingProbe.exe" if fixture else "Omega.exe")
         exe.write_bytes(b"synthetic exe bytes")
-        checks = {"passed": True, "fixture": fixture, "frozen": True}
+        checks = {"passed": True, "fixture": fixture, "frozen": True, "qt_resource_count": 0}
+        resource_manifest = internal / "qt-resources/manifest.json"
+        resource_manifest.parent.mkdir()
+        resource_manifest.write_text('{"schema":1,"archives":[]}', encoding="utf-8")
         manifest = {
             "fixture": fixture, "exe_sha256": installer.digest(exe),
             "runtime_checks": checks, "startup_checks": checks, "recovery_checks": checks, "backup_checks": checks,
             "normal_startup_refused": fixture,
+            "compiled_qt_resources": {"qt-resources/manifest.json": installer.digest(resource_manifest)},
+            "qt_resource_count": 0,
         }
         if not fixture:
             ui = internal / "ui/main_v2.ui"

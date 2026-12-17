@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -30,7 +31,7 @@ REQUIRED_WIDGETS = {
 PRIVATE_PARTS = {
     "media", "movies", "shows", "tv", "videos", "downloads", ".omega_cache",
     "thumbnails", "logs", "secrets", "cache", "caches", ".cache", "config",
-    "build", "dist", ".git", ".venv", "venv", "__pycache__",
+    "build", "dist", ".git", ".venv", "venv", "__pycache__", "qt-resources",
 }
 MAX_UI_BYTES = 150 * 1024 * 1024
 MAX_NATIVE_BYTES = 600 * 1024 * 1024
@@ -76,8 +77,86 @@ def reject_links(root: Path, relative: Path) -> None:
             raise BuildError(f"Link/junction in selected input: {relative.as_posix()}")
 
 
-def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
-    """Map only the original UI and its explicitly referenced local image files."""
+def _asset_reference(asset_root: Path, base: Path, bundle_base: Path,
+                     ref: str, suffixes: set[str]) -> tuple[Path, Path]:
+    if not ref or ":" in ref or ref.startswith(("/", "\\")) or "\x00" in ref:
+        raise BuildError(f"Unsupported absolute or resource reference: {ref}")
+    rel = Path(ref.replace("\\", "/"))
+    target = Path(os.path.normpath(bundle_base / rel))
+    if target.is_absolute() or ".." in target.parts:
+        raise BuildError(f"Unsafe bundled asset destination: {ref}")
+    ensure_public_asset_path(target)
+    reject_links(asset_root, base.relative_to(asset_root) / rel)
+    source = (base / rel).resolve()
+    if (not source.is_relative_to(asset_root) or not source.is_file() or
+            source.suffix.lower() not in suffixes):
+        raise BuildError(f"UI resource missing or outside reviewed resource tree: {ref}")
+    ensure_public_asset_path(source.relative_to(asset_root))
+    return target, source
+
+
+def _add_asset(mapping: dict[Path, Path], target: Path, source: Path) -> None:
+    for old_target, old_source in mapping.items():
+        if old_target.as_posix().casefold() == target.as_posix().casefold() and (
+                old_target.as_posix() != target.as_posix() or old_source != source):
+            raise BuildError(f"Case-colliding UI asset destination: {target.as_posix()}")
+    mapping[target] = source
+
+
+def _resource_name(prefix: str, alias: str) -> str:
+    # Qt prefixes and aliases are virtual paths, never filesystem locations.
+    prefix = prefix.strip("/")
+    if not alias or alias.startswith("/") or "\\" in alias or "\\" in prefix:
+        raise BuildError("Unsupported qrc prefix or alias")
+    parts = (prefix + "/" + alias if prefix else alias).split("/")
+    if any(part in {"", ".", ".."} or ":" in part for part in parts):
+        raise BuildError("Unsafe qrc resource name; use a simple relative alias")
+    if parts[0].casefold() in {"qt", "qt-project.org"}:
+        raise BuildError("Reserved Qt resource namespace")
+    return ":/" + "/".join(parts)
+
+
+def _qrc_inputs(asset_root: Path, descriptor: Path, target: Path,
+                mapping: dict[Path, Path]) -> dict[str, Path]:
+    if descriptor.stat().st_size > 1024 * 1024:
+        raise BuildError("Oversized qrc descriptor")
+    try:
+        raw = descriptor.read_text(encoding="utf-8-sig")
+        # Permit Qt Designer's ordinary <!DOCTYPE RCC>, not custom DTDs,
+        # external entities, or alternate encodings that could change parsing.
+        clean = re.sub(r"<!DOCTYPE[ \t]+RCC[ \t]*>", "", raw)
+        if "<!DOCTYPE" in clean or "<!ENTITY" in clean:
+            raise BuildError("Unsupported qrc XML declaration")
+        root = ET.fromstring(raw)
+    except (UnicodeError, ET.ParseError) as exc:
+        raise BuildError(f"Invalid qrc descriptor: {target.as_posix()}") from exc
+    if root.tag != "RCC" or set(root.attrib) - {"version"} or root.get("version", "1.0") != "1.0":
+        raise BuildError("Unsupported qrc root")
+    resources = {}
+    for group in root:
+        if group.tag != "qresource" or set(group.attrib) - {"prefix"}:
+            raise BuildError("Unsupported qrc resource group (localized or custom groups require review)")
+        for member in group:
+            if member.tag != "file" or set(member.attrib) - {"alias"} or len(member):
+                raise BuildError("Unsupported qrc file entry")
+            ref = (member.text or "").strip()
+            if "\\" in ref:
+                raise BuildError("Use standard slash-separated qrc file names")
+            asset_target, source = _asset_reference(asset_root, descriptor.parent, target.parent,
+                                                    ref, IMAGE_SUFFIXES)
+            virtual = _resource_name(group.get("prefix", ""), member.get("alias", ref))
+            if virtual.casefold() in {name.casefold() for name in resources}:
+                raise BuildError(f"Duplicate qrc resource name: {virtual}")
+            _add_asset(mapping, asset_target, source)
+            resources[virtual] = asset_target
+    if not resources:
+        raise BuildError("Empty qrc resource descriptor")
+    return resources
+
+
+def ui_inputs(ui: Path, *, fixture: bool = False,
+              qrc_resources: dict | None = None) -> dict[Path, Path]:
+    """Map original UI, explicitly declared QRC descriptors and image assets."""
     if not ui.is_file():
         raise BuildError(f"Original Qt Designer UI not found: {ui} (supply --ui)")
     reject_links(ui.parent.parent, Path(ui.parent.name) / ui.name)
@@ -97,11 +176,23 @@ def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
     missing = sorted(name for name, cls in REQUIRED_WIDGETS.items() if classes.get(name) != cls)
     if missing:
         raise BuildError(f"UI contract mismatch (missing/wrong class): {', '.join(missing)}")
-    # QUiLoader does not compile/register .qrc resources. Do not fake those.
-    if root.findall(".//resources/include"):
-        raise BuildError("UI references Qt .qrc resources; original resources must be audited and registered first")
     asset_root = ui.parent.parent.resolve()
+    base = ui.parent.resolve()
     mapping = {Path("ui/main_v2.ui"): ui.resolve()}
+    groups = {}
+    names = {}
+    for include in root.findall(".//resources/include"):
+        ref = include.get("location", "")
+        target, source = _asset_reference(asset_root, base, Path("ui"), ref, {".qrc"})
+        if target in groups:
+            raise BuildError(f"Duplicate qrc descriptor: {ref}")
+        _add_asset(mapping, target, source)
+        group = _qrc_inputs(asset_root, source, target, mapping)
+        for name in group:
+            if name.casefold() in names:
+                raise BuildError(f"Duplicate qrc resource name: {name}")
+            names[name.casefold()] = name
+        groups[target] = group
     refs = []
     for element in root.iter():
         if element.tag == "pixmap" or element.tag in {
@@ -111,35 +202,59 @@ def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
             refs.append((element.text or "").strip())
         if element.tag == "property" and element.get("name") == "styleSheet":
             refs.extend(re.findall(r"url\(\s*['\"]?([^)'\"]+)['\"]?\s*\)", "".join(element.itertext())))
+        if element.tag in {"iconset", "pixmap"} and element.get("resource"):
+            target, _ = _asset_reference(asset_root, base, Path("ui"), element.get("resource"), {".qrc"})
+            if target not in groups:
+                raise BuildError("UI resource attribute refers to an undeclared qrc descriptor")
     for ref in filter(None, refs):
-        if ":" in ref or ref.startswith(("/", "\\")):
-            raise BuildError(f"Unsupported absolute or Qt resource reference: {ref}")
-        # Normalize Windows Designer separators on non-Windows review hosts.
-        rel = Path(ref.replace("\\", "/"))
-        logical = Path(os.path.normpath(Path(ui.parent.name) / rel))
-        if logical.is_absolute() or ".." in logical.parts:
-            raise BuildError(f"Unsafe bundled asset destination: {ref}")
-        ensure_public_asset_path(logical)
-        # Check the original path as well as the normalized path (a link
-        # followed by .. must not escape the reviewed resource tree).
-        reject_links(ui.parent.parent, Path(ui.parent.name) / rel)
-        source = (ui.parent / rel).resolve()
-        if not source.is_relative_to(asset_root) or source.suffix.lower() not in IMAGE_SUFFIXES or not source.is_file():
-            raise BuildError(f"UI image reference missing or outside reviewed resource tree: {ref}")
-        target = Path("ui") / rel
-        # Normalize ../assets into the package resource tree.
-        target = Path(os.path.normpath(target))
-        if target.is_absolute() or ".." in target.parts:
-            raise BuildError(f"Unsafe bundled asset destination: {ref}")
-        ensure_public_asset_path(target)
-        ensure_public_asset_path(source.relative_to(asset_root))
-        for old_target, old_source in mapping.items():
-            if old_target.as_posix().casefold() == target.as_posix().casefold() and (old_target.as_posix() != target.as_posix() or old_source != source):
-                raise BuildError(f"Case-colliding UI asset destination: {ref}")
-        mapping[target] = source
+        if ref.startswith((":/", "qrc:/")):
+            virtual = ref.removeprefix("qrc") if ref.startswith("qrc:/") else ref
+            if names.get(virtual.casefold()) != virtual:
+                raise BuildError(f"Unresolved Qt resource reference: {ref}")
+            continue
+        target, source = _asset_reference(asset_root, base, Path("ui"), ref, IMAGE_SUFFIXES)
+        _add_asset(mapping, target, source)
     if sum(path.stat().st_size for path in mapping.values()) > MAX_UI_BYTES:
         raise BuildError("UI resources exceed the input size limit")
+    if qrc_resources is not None:
+        qrc_resources.update(groups)
     return mapping
+
+
+def compile_qt_resources(resource_root: Path, *, fixture: bool) -> tuple[dict[Path, Path], int]:
+    """Compile exact staged QRC descriptors with the PySide wheel's own rcc.exe."""
+    groups = {}
+    inputs = ui_inputs(resource_root / "ui/main_v2.ui", fixture=fixture, qrc_resources=groups)
+    dest = resource_root / "qt-resources"
+    dest.mkdir()
+    generated = {}
+    archives = []
+    count = 0
+    if groups:
+        spec = importlib.util.find_spec("PySide6")
+        if spec is None or not spec.origin:
+            raise BuildError("Pinned PySide6 resource compiler not installed")
+        package = Path(spec.origin).resolve().parent
+        candidates = [package / "rcc.exe", package / "Qt/bin/rcc.exe", package / "Qt/libexec/rcc.exe"]
+        compiler = next((path for path in candidates if path.is_file()), None)
+        if compiler is None:
+            raise BuildError("Pinned PySide6 wheel does not contain rcc.exe")
+        for index, (target, resources) in enumerate(sorted(groups.items()), 1):
+            descriptor = inputs[target]
+            filename = f"resource-{index:03d}.rcc"
+            output = dest / filename
+            subprocess.run([str(compiler), "-binary", "-no-compress", "-o", str(output), str(descriptor)],
+                           cwd=descriptor.parent, check=True, timeout=90)
+            if not output.is_file() or not output.stat().st_size:
+                raise BuildError("Qt resource compiler produced no binary resource")
+            archives.append({"name": filename, "sha256": sha256(output),
+                             "resources": {name: sha256(inputs[asset]) for name, asset in sorted(resources.items())}})
+            generated[Path("qt-resources") / filename] = output
+            count += len(resources)
+    manifest = dest / "manifest.json"
+    manifest.write_text(json.dumps({"schema": 1, "archives": archives}, indent=2), encoding="utf-8")
+    generated[Path("qt-resources/manifest.json")] = manifest
+    return generated, count
 
 
 def pe_machine(path: Path) -> int:
@@ -333,6 +448,9 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
             if fixture:
                 shutil.copy2(source, staged)
             args += ["--add-data", f"{staged}{os.pathsep}{target.parent.as_posix()}"]
+        generated_qt, qt_count = compile_qt_resources(root / "resources", fixture=fixture)
+        for target, compiled in generated_qt.items():
+            args += ["--add-data", f"{compiled}{os.pathsep}{target.parent.as_posix()}"]
         if fixture:
             marker = root / "PACKAGING_PROBE_ONLY"
             marker.write_text("Synthetic packaging probe; no normal application launch.", encoding="utf-8")
@@ -348,6 +466,9 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
         for target, resource in assets.items():
             if sha256(bundle / "_internal" / target) != sha256(resource):
                 raise BuildError(f"UI resource changed during packaging: {target.as_posix()}")
+        for target, compiled in generated_qt.items():
+            if sha256(bundle / "_internal" / target) != sha256(compiled):
+                raise BuildError(f"Compiled Qt resource changed during packaging: {target.as_posix()}")
         for native_file in binaries:
             if sha256(bundle / "_internal" / "native" / native_file.name) != sha256(native_file):
                 raise BuildError(f"Native file changed during packaging: {native_file.name}")
@@ -369,7 +490,8 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
         if not report.is_file():
             raise BuildError(f"Frozen runtime check produced no report (exit {smoke.returncode})")
         result = json.loads(report.read_text(encoding="utf-8"))
-        if smoke.returncode or not result.get("passed") or not result.get("frozen") or result.get("fixture") != fixture:
+        if (smoke.returncode or not result.get("passed") or not result.get("frozen") or
+                result.get("fixture") != fixture or result.get("qt_resource_count") != qt_count):
             raise BuildError(f"Frozen runtime check failed: {result.get('error', result)}")
         shutil.copy2(report, bundle / "self-test.json")
         startup_report = root / "startup-test.json"
@@ -407,6 +529,8 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
             "fixture": fixture,
             "qualification": "Synthetic UI only; not Omega app qualification" if fixture else "Original UI startup, profile selection, Home navigation and synthetic media decode; not full interactive playback",
             "runtime_checks": result,
+            "compiled_qt_resources": {target.as_posix(): sha256(file) for target, file in generated_qt.items()},
+            "qt_resource_count": qt_count,
             "startup_checks": startup_result,
             "recovery_checks": recovery_result,
             "backup_checks": backup_result,

@@ -84,6 +84,15 @@ def validate_payload(bundle: Path, seal: dict, *, fixture: bool) -> None:
                 build["backup_checks"]["frozen"] is not True or
                 build["backup_checks"]["fixture"] is not fixture):
             raise InstallerError("Unqualified bundle")
+        compiled = build["compiled_qt_resources"]
+        count = build["qt_resource_count"]
+        if (not isinstance(compiled, dict) or "qt-resources/manifest.json" not in compiled or
+                type(count) is not int or count < 0 or build["runtime_checks"]["qt_resource_count"] != count or
+                any(not re.fullmatch(r"qt-resources/(?:manifest\.json|resource-[0-9]{3,}\.rcc)", name)
+                    or files.get("_internal/" + name) != digest for name, digest in compiled.items()) or
+                set("_internal/" + name for name in compiled) !=
+                {name for name in files if name.startswith("_internal/qt-resources/")}):
+            raise InstallerError("Compiled Qt resource evidence or payload mismatch")
         if not fixture:
             review = build["approved_input_review"]
             approved = review["files"]

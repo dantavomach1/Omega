@@ -1,5 +1,27 @@
 [
   {
+    "id": "WO-OMEGA-EXE-010",
+    "date": "2026-12-17",
+    "title": "Original Qt resource compilation and frozen registration",
+    "area": "distribution",
+    "summary": "Accept standard image-only QRC descriptors in candidate review, compile exact staged resources with pinned PySide rcc, register before frozen Designer loading, verify virtual image bytes and installer evidence. Extend synthetic frozen fixture with actual resource icon.",
+    "files_changed": [
+      "packaging/build_windows.py",
+      "ui_loader.py",
+      "packaging/omega_entry.py",
+      "packaging/installer_windows.py",
+      "packaging/windows_packaging_probe.py",
+      "tests/test_windows_packaging.py",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall; 35 packaging contract tests passed; Windows frozen qualification pending at commit"
+    ],
+    "notes": "Owner WO009 blocked by Git SEC_E_NO_CREDENTIALS, original QRC rejection and undocumented native runtime provenance. Original UI and QRC identified by owner but not supplied here; no interface reconstruction, personal assets, native binaries or original user data committed. WO008 Windows run 50004139031 passed 66/66 regression and frozen/installer fixture."
+  },
+  {
     "id": "WO-OMEGA-EXE-008",
     "date": "2026-12-16",
     "title": "Owner-reviewed candidate input snapshot and verification",

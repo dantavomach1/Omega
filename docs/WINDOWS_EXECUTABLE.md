@@ -8,8 +8,9 @@ This source snapshot lacks the original Designer UI and native playback runtime.
 - Original project-level `ui/main_v2.ui` (not tracked in any known Omega commit).
   Do not reconstruct it from a guessed layout. Supply the exact local file, plus
   any image resources it refers to. For cloud builds, review before adding to
-  `Omega/ui/main_v2.ui`; the repository is public. UI references to compiled Qt
-  resource files need a separate registration pass.
+  `Omega/ui/main_v2.ui`; the repository is public. Qt Designer QRC includes
+  now require the exact original descriptors and explicitly listed images,
+  with their relative project layout preserved (see WO-OMEGA-EXE-010).
 - A reviewed **x64 libmpv runtime**: exactly one compatible libmpv DLL, its
   required DLL dependencies, and original license/notice material in a dedicated
   folder. A standalone `mpv.exe` is not sufficient.
@@ -121,7 +122,7 @@ python packaging/collect_original_ui.py --ui "C:\path\to\ui\main_v2.ui" --output
 
 The output ZIP is for owner review, not publication; it includes only the
 original UI and supported explicit local image references with SHA-256
-manifest. It rejects fixture XML, unresolved QRC/absolute references and
+manifest. It rejects fixture XML, unresolved or unsupported QRC/absolute references and
 private/runtime locations. It never recursively collects a project, reads
 library state, or uploads files. Review even explicitly referenced images
 and Designer properties for sensitive content before sharing.
@@ -345,3 +346,49 @@ separate, marked non-distributable, and produces JSON evidence only.
 
 The actual original UI and reviewed native runtime remain missing from the
 repository; the genuine candidate path has not been executed with those inputs.
+
+
+### WO-OMEGA-EXE-010 — original Qt resource registration
+
+Owner WO-OMEGA-EXE-009 located the original 56,215-byte Designer UI and
+191-byte `resources.qrc`, four explicitly identified JPEGs, and a local
+x64 libmpv DLL. The owner-local Git and archive requests failed with
+SEC_E_NO_CREDENTIALS. Neither the candidate nor installer was built.
+The local DLL origin remains undocumented; original notice files alone do
+not establish provenance or redistribution clearance.
+
+The builder now recognizes Designer `<resources><include location="..."/></resources>`
+and standard `:/...` / `qrc:/...` image references. It inventories the exact
+QRC XML, declared image bytes, prefixes and aliases as part of the approved
+input review. Only standard, UTF-8, image-only QRC descriptors are supported.
+Missing files or virtual paths, absolute paths, escaping/private paths,
+links/junctions, duplicate virtual names, localized/custom groups, arbitrary
+file types and custom DTDs fail closed. Owner review of the image content
+and runtime provenance remains required.
+
+After copying the exact approved inputs to temporary staging, the builder
+invokes the pinned PySide6 installation's own `rcc.exe -binary -no-compress`
+to compile the original descriptors, without updating the original Designer
+file or QRC. It includes both the original inputs and generated binary
+resources in the verified payload. Frozen startup registers the binary
+resources with `QResource.registerResource` before `QUiLoader.load`,
+and hashes bytes read from every registered virtual image via `QFile`.
+The generated resource archive and manifest hashes and observed resource
+count are required by the installer seal. The source-mode UI loader remains
+unchanged in behavior. Qt documentation: https://doc.qt.io/qt-6/resources.html
+and https://doc.qt.io/qt-6/qresource.html.
+
+The Windows packaging probe now uses a genuine synthetic QRC descriptor with
+a generated 8x8 BMP and a Designer icon reference. The frozen test must
+register it, match its exact bytes and obtain a non-null icon pixmap from
+the loaded UI. This is not visual acceptance of the owner's original UI.
+
+If Git retrieval is blocked, extract a verified source-only archive of the
+exact commit into a new, isolated directory. This is a source snapshot, not a
+Git worktree or repo history. Keep the owner's original files outside the
+archive and point `--ui` and `--runtime-dir` at their exact local locations.
+Regenerate the approved review using the new code; do not approve the
+preliminary review or bypass resource checks. Use an independently reviewed
+native runtime with documented origin and original notices, not an unverified
+binary silently substituted into the package. No owner files or runtime
+binaries are needed in the public repository.

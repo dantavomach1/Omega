@@ -27,7 +27,7 @@ FIXTURE_UI = """<?xml version="1.0" encoding="UTF-8"?>
  <widget class="QMainWindow" name="OmegaPackagingProbe">
   <widget class="QWidget" name="centralwidget">
    <layout class="QVBoxLayout" name="layout">
-    <item><widget class="QPushButton" name="navHomeBtn"><property name="text"><string>TEST</string></property></widget></item>
+    <item><widget class="QPushButton" name="navHomeBtn"><property name="text"><string>TEST</string></property><property name="icon"><iconset resource="../fixture.qrc"><normaloff>:/omega-probe/icon.bmp</normaloff></iconset></property></widget></item>
     <item><widget class="QPushButton" name="navSearchBtn"/></item>
     <item><widget class="QPushButton" name="navPlayerBtn"/></item>
     <item><widget class="QStackedWidget" name="pages">
@@ -63,7 +63,7 @@ FIXTURE_UI = """<?xml version="1.0" encoding="UTF-8"?>
    </layout>
   </widget>
  </widget>
- <resources/>
+ <resources><include location="../fixture.qrc"/></resources>
  <connections/>
 </ui>
 """
@@ -111,6 +111,16 @@ def main() -> None:
         ui = root / "ui" / "main_v2.ui"
         ui.parent.mkdir()
         ui.write_text(FIXTURE_UI, encoding="utf-8")
+        # Create a tiny original synthetic 8x8 24-bit BMP for the resource
+        # compiler and actual QUiLoader icon rendering. No user artwork.
+        import struct
+        pixels = bytes([32, 128, 240]) * 64
+        bitmap = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+        bitmap += struct.pack("<IiiHHIIiiII", 40, 8, 8, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+        (root / "fixture-icon.bmp").write_bytes(bitmap + pixels)
+        (root / "fixture.qrc").write_text(
+            '<RCC><qresource prefix="/omega-probe"><file alias="icon.bmp">fixture-icon.bmp</file></qresource></RCC>',
+            encoding="utf-8")
         native = fetch_pinned_runtime(root)
         build(ui, native, report, fixture=True)
     data = json.loads(report.read_text(encoding="utf-8"))

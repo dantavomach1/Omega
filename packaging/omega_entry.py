@@ -120,7 +120,7 @@ def self_test(report: Path) -> int:
     try:
         ensure_mpv_dll_on_path()
         from PySide6 import QtWidgets
-        from omega.ui_loader import load_main_window
+        from omega.ui_loader import load_main_window, register_frozen_resources
         from omega.player.controller import PlayerController
 
         if not FROZEN or not UI_PATH.is_file():
@@ -134,6 +134,13 @@ def self_test(report: Path) -> int:
             if win.findChild(getattr(QtWidgets, cls), name) is None:
                 raise RuntimeError(f"Required widget missing: {name} ({cls})")
         result["checks"].append("qt_ui_and_controller_import")
+        result["qt_resource_count"] = register_frozen_resources()
+        result["checks"].append("registered_qt_resource_bytes_verified")
+        if result["fixture"]:
+            icon = win.findChild(QtWidgets.QPushButton, "navHomeBtn").icon()
+            if result["qt_resource_count"] != 1 or icon.isNull() or icon.pixmap(8, 8).isNull():
+                raise RuntimeError("Fixture UI did not render its compiled Qt resource icon")
+            result["checks"].append("fixture_resource_icon_rendered")
         import mpv
         handle = mpv.MPV(vo="null", ao="null", config=False)
         try:
