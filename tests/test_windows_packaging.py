@@ -23,6 +23,10 @@ collector = importlib.util.module_from_spec(collector_spec)
 with patch.dict(sys.modules, {"build_windows": builder}):
     collector_spec.loader.exec_module(collector)
 
+installer_spec = importlib.util.spec_from_file_location("omega_installer_test", REPO / "packaging" / "installer_windows.py")
+installer = importlib.util.module_from_spec(installer_spec)
+installer_spec.loader.exec_module(installer)
+
 
 class WindowsPackagingTests(unittest.TestCase):
     def setUp(self):
@@ -180,6 +184,63 @@ class WindowsPackagingTests(unittest.TestCase):
             entry["wait_for"](app, lambda: False, "pending", [], timeout=0)
         with self.assertRaisesRegex(RuntimeError, "synthetic callback error"):
             entry["wait_for"](app, lambda: True, "observed", ["synthetic callback error"])
+
+    def fake_bundle(self, *, fixture=True):
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        internal = bundle / "_internal"
+        internal.mkdir()
+        if fixture:
+            (internal / "PACKAGING_PROBE_ONLY").write_text("synthetic fixture")
+        exe = bundle / ("OmegaPackagingProbe.exe" if fixture else "Omega.exe")
+        exe.write_bytes(b"synthetic exe bytes")
+        checks = {"passed": True, "fixture": fixture, "frozen": True}
+        (bundle / "build-manifest.json").write_text(json.dumps({
+            "fixture": fixture, "exe_sha256": installer.digest(exe),
+            "runtime_checks": checks, "startup_checks": checks,
+            "normal_startup_refused": fixture,
+        }), encoding="utf-8")
+        return bundle
+
+    def test_installer_seal_rejects_modified_and_extra_payload(self):
+        bundle = self.fake_bundle()
+        seal = installer.seal_bundle(bundle, fixture=True)
+        installer.validate_payload(bundle, seal, fixture=True)
+        with self.assertRaisesRegex(installer.InstallerError, "already exists"):
+            installer.seal_bundle(bundle, fixture=True)
+        extra = bundle / "extra.txt"
+        extra.write_text("unexpected")
+        with self.assertRaisesRegex(installer.InstallerError, "inventory/hash"):
+            installer.validate_payload(bundle, seal, fixture=True)
+        extra.unlink()
+        (bundle / "OmegaPackagingProbe.exe").write_bytes(b"altered")
+        with self.assertRaisesRegex(installer.InstallerError, "inventory/hash"):
+            installer.validate_payload(bundle, seal, fixture=True)
+
+    def test_installer_rejects_fixture_as_candidate_or_wrong_destination(self):
+        bundle = self.fake_bundle()
+        seal = installer.seal_bundle(bundle, fixture=True)
+        with self.assertRaisesRegex(installer.InstallerError, "type mismatch"):
+            installer.validate_payload(bundle, seal, fixture=False)
+        with self.assertRaisesRegex(installer.InstallerError, "dedicated test root"):
+            installer.render_script(bundle, self.root / "Setup.exe", seal, fixture=True)
+        script = installer.render_script(bundle, self.root / "Setup.exe", seal, fixture=True,
+                                         fixture_root=self.root / "isolated")
+        self.assertIn("PrivilegesRequired=lowest", script)
+        self.assertIn("AppId=OmegaPackagingProbe-" + seal["release_id"], script)
+        self.assertIn("DirExists(WizardDirValue)", script)
+        self.assertNotIn("[UninstallDelete]", script)
+        self.assertNotIn("[Run]", script)
+
+    def test_candidate_installer_uses_separate_per_release_program_directory(self):
+        bundle = self.fake_bundle(fixture=False)
+        seal = installer.seal_bundle(bundle, fixture=False)
+        script = installer.render_script(bundle, self.root / "Setup.exe", seal, fixture=False)
+        self.assertIn(r"{localappdata}\Programs\Omega\releases" + "\\" + seal["release_id"], script)
+        self.assertIn("UsePreviousAppDir=no", script)
+        self.assertIn("CloseApplications=no", script)
+        self.assertNotIn("PACKAGING_PROBE_ONLY", script)
+        self.assertNotIn("[UninstallDelete]", script)
 
     def test_source_runtime_root_unchanged(self):
         from omega.paths import APP_ROOT

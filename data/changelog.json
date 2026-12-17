@@ -1,5 +1,25 @@
 [
   {
+    "id": "WO-OMEGA-EXE-004",
+    "date": "2026-12-16",
+    "title": "Verified-payload per-user installer and side-by-side release lifecycle",
+    "area": "distribution",
+    "summary": "Seal frozen bundles with exact file inventory and content-derived release IDs; build optional Inno Setup installer with a fixed release-specific directory, shortcut, uninstall identity and no automatic shutdown or data manipulation; run actual two-release fixture installation/rollback/uninstall in cloud.",
+    "files_changed": [
+      "packaging/installer_windows.py",
+      "packaging/build_windows.py",
+      ".github/workflows/windows-candidate.yml",
+      "tests/test_windows_packaging.py",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall passed; 20 packaging and 3 tuning tests passed; Windows frozen installer lifecycle pending at commit"
+    ],
+    "notes": "Prior WO-OMEGA-EXE-003 Windows run 49972815490 passed 27/27 pytest and frozen controller startup; this pass retains genuine UI/native runtime distribution gates, does not change app code/data and does not qualify cross-schema rollback."
+  },
+  {
     "id": "WO-OMEGA-EXE-003",
     "date": "2026-12-16",
     "title": "Frozen controller startup qualification gate",

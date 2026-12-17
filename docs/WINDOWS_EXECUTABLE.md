@@ -134,3 +134,40 @@ candidate must pass the same two checks with the genuine UI. Startup test
 records each completed checkpoint, timeout or callback error; the outer build
 process limits execution to 120 seconds. The new test and its Windows CI result
 are separate from the earlier native decode tests.
+
+
+### WO-OMEGA-EXE-004 — per-user installer and reversible release directories
+
+The optional installer uses Inno Setup 6's locally installed ISCC compiler
+(no automatic third-party installer download). After both frozen checks,
+the builder writes a release manifest covering every payload file, including
+the build evidence, and derives a content-based candidate ID. This is a
+checksum, not an Authenticode signature or a semantic production version.
+
+```text
+python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native" --installer-output dist/OmegaSetup.exe
+```
+
+The candidate setup requires no administrator access. Each build gets a
+distinct per-user installation and uninstall identity under
+`%LOCALAPPDATA%\Programs\Omega\releases\candidate-<id>` and a matching
+Start Menu shortcut. Setup refuses an alternate destination or an existing
+release directory, rather than overwriting it. There is no automatic launch,
+update, forced app shutdown, data migration, or recursive uninstall deletion.
+
+To revert binaries, close Omega completely and start the previous candidate
+from its own shortcut; optionally uninstall the newer release via Windows
+Installed Apps. Never run two releases against the same data simultaneously.
+This preserves binaries, not schema compatibility: before a future
+schema-changing release a separate data backup/restore and migration plan
+must be verified. User state in `%LOCALAPPDATA%\Omega` is not installer-managed.
+
+The cloud fixture compiles two setup executables from the tested frozen probe
+with distinguishable synthetic payload IDs. It installs them under a temporary
+test root, verifies installed file hashes and real frozen startup, refuses a
+same-release reinstall, removes the new release and re-launches the old one,
+then removes both and compares an independent synthetic user-data sentinel.
+The two payloads use the same app code, not two independently developed Omega
+versions. Only JSON evidence leaves the runner. The genuine UI/runtime
+candidate remains blocked; actual owner-machine installer UX, Windows
+SmartScreen, privileges, and existing-library rollback require acceptance.

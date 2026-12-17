@@ -141,7 +141,8 @@ def source_inputs() -> list[Path]:
     return files
 
 
-def build(ui: Path, native: Path, output: Path, *, fixture: bool = False) -> None:
+def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
+          installer_output: Path | None = None) -> None:
     assets = ui_inputs(ui, fixture=fixture)
     binaries, notices = native_inputs(native, fixture=fixture)
     if sys.platform != "win32" or struct.calcsize("P") != 8:
@@ -150,8 +151,11 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False) -> Non
         raise BuildError("Probe can only write a JSON evidence file")
     if not fixture and output.suffix.lower() != ".zip":
         raise BuildError("Candidate output must be a ZIP archive")
+    if installer_output is not None and (fixture or installer_output.suffix.lower() != ".exe" or installer_output.exists()):
+        raise BuildError("Installer output requires a fresh candidate .exe path; probes emit JSON only")
     if output.exists():
         raise BuildError(f"Output already exists; choose a fresh filename: {output}")
+    from installer_windows import seal_bundle, compile_installer, qualify_installer
     dependencies = {name: importlib.metadata.version(name) for name in (
         "PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6",
         "python-mpv", "PyInstaller", "pyinstaller-hooks-contrib",
@@ -245,11 +249,21 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False) -> Non
             if refusal.returncode != 64:
                 raise BuildError(f"Probe did not refuse normal startup (exit {refusal.returncode})")
             manifest["normal_startup_refused"] = True
+            (bundle / "build-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            seal = seal_bundle(bundle, fixture=True)
+            manifest["release"] = seal
+            manifest["installer_lifecycle"] = qualify_installer(bundle, root, env)
             with output.open("x", encoding="utf-8") as dest:
                 json.dump(manifest, dest, indent=2)
             print("Frozen packaging probe passed; JSON evidence only, no candidate ZIP created.")
             return
         (bundle / "build-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        seal_bundle(bundle, fixture=False)
+        setup = None
+        if installer_output is not None:
+            setup = root / "OmegaSetup.exe"
+            installer_info = compile_installer(bundle, setup, fixture=False)
+            print("Installer release: " + installer_info["release_id"])
         archive = root / "Omega-windows-x64-candidate.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for file in sorted(bundle.rglob("*")):
@@ -259,6 +273,11 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False) -> Non
         with output.open("xb") as dest, archive.open("rb") as src:
             shutil.copyfileobj(src, dest)
         print(f"Candidate: {output}\nSHA256: {sha256(output)}")
+        if setup is not None:
+            installer_output.parent.mkdir(parents=True, exist_ok=True)
+            with installer_output.open("xb") as dest, setup.open("rb") as src:
+                shutil.copyfileobj(src, dest)
+            print(f"Installer: {installer_output}\nSHA256: {sha256(installer_output)}")
 
 
 def main() -> int:
@@ -266,6 +285,7 @@ def main() -> int:
     parser.add_argument("--ui", type=Path, default=find_ui())
     parser.add_argument("--runtime-dir", type=Path, default=REPO.parent / "native")
     parser.add_argument("--output", type=Path, default=REPO / "dist" / "Omega-windows-x64-candidate.zip")
+    parser.add_argument("--installer-output", type=Path, help="Optional verified-bundle Inno Setup candidate")
     parser.add_argument("--check", action="store_true", help="Audit inputs without building (any OS)")
     args = parser.parse_args()
     errors = []
@@ -282,8 +302,8 @@ def main() -> int:
         print("Input preflight passed; executable build and Windows runtime tests not performed.")
         return 0
     try:
-        build(args.ui, args.runtime_dir, args.output)
-    except (BuildError, OSError, subprocess.SubprocessError, importlib.metadata.PackageNotFoundError) as exc:
+        build(args.ui, args.runtime_dir, args.output, installer_output=args.installer_output)
+    except (RuntimeError, OSError, subprocess.SubprocessError, importlib.metadata.PackageNotFoundError) as exc:
         print(f"BUILD FAILED: {exc}", file=sys.stderr)
         return 1
     return 0

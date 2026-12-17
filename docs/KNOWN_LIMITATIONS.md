@@ -27,3 +27,5 @@
 - WO-OMEGA-EXE-002 narrowly fixes the previously failing backup-recovery health notes and rapid-save backup integrity; Windows source regression passed 23/23. Full interactive Home/player qualification still requires the original Designer UI and actual owner runtime.
 
 - WO-OMEGA-EXE-003 adds isolated controller startup/empty Home/Player navigation checks to the packaging gate. Synthetic fixture results are not evidence of genuine UI fidelity, GPU playback, or owner-library behavior.
+
+- WO-OMEGA-EXE-004 adds side-by-side releases and payload seals. Binary rollback does not reverse data-schema migrations. Real candidate installation, signing/SmartScreen and owner-library data migration remain unqualified; do not run multiple releases against one library.
