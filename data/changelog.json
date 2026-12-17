@@ -28,7 +28,8 @@
       "python -m unittest discover -s tests -p test_tuning_contract.py -v (3 pass)",
       "Six existing pytest-style parser/library functions run directly with temporary paths (5 pass; backup recovery health notes failure reproduced with original path/manager code)",
       "python -m pytest -q (unavailable: pytest not installed on Linux runner)",
-      "python packaging/build_windows.py --check (expected fail-closed exit 2: original UI and native DLL directory missing)"
+      "python packaging/build_windows.py --check (expected fail-closed exit 2: original UI and native DLL directory missing)",
+      "First Windows CI run: two test-only path comparisons failed on Windows 8.3 temp directory aliases; normalize fixture root and rerun. Existing backup-recovery assertion also failed."
     ],
     "notes": "Surgical controller root/path changes only; no UI redesign, playback, scanner, repository-schema or GUI engine migration. Windows actual build, fully interactive startup and playback are not verified."
   },

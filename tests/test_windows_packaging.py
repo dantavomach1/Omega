@@ -21,7 +21,9 @@ class WindowsPackagingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        # Windows runners may expose TEMP through an 8.3 alias (RUNNER~1).
+        # Compare canonical paths just as the packaging code does.
+        self.root = Path(self.temp.name).resolve()
 
     def fake_ui(self, extra="", omit=""):
         folder = self.root / "ui"
