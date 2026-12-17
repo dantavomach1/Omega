@@ -76,3 +76,24 @@ The existing backup-recovery health notes test fails on both the original
 snapshot and this change in the Linux test environment. The packaging track
 does not alter backup semantics to make it pass. Full regression is reported
 separately from packaging checks; this is not a production-qualified release.
+
+## Frozen pipeline probe — WO-OMEGA-EXE-002
+
+The branch now runs a separate, temporary Windows packaging experiment.
+It obtains the pinned x64 libmpv developer archive from the third-party
+Windows builds listed by mpv's installation page and compares its exact
+length and SHA-256 to upstream release metadata. It packages the active Omega
+modules with a deliberately minimal synthetic Designer UI, tests the
+frozen executable from an unrelated working directory with restricted PATH,
+verifies the loaded native DLL location, then decodes generated silent PCM and
+checks the playback clock. The fixture is marked and refuses normal startup
+with exit 64. Only JSON evidence is uploaded; no executable or runtime is
+distributed. Actual candidate packaging still requires the original UI and
+owner-reviewed native runtime. It now requires both the source regression and
+packaging-check jobs to pass.
+
+The library recovery regression traced to the manager reloading an already
+loaded repository, which erased the recovery notice. The fix preserves the
+initial recovery state, makes rapid save backups unique and prevents backing
+up a known corrupt primary over valid backups. This is a data-safety change,
+not a library schema or UI migration. All tests use synthetic temporary state.

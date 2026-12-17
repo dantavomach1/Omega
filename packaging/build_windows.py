@@ -46,7 +46,7 @@ def find_ui() -> Path:
     return REPO / "ui" / "main_v2.ui"
 
 
-def ui_inputs(ui: Path) -> dict[Path, Path]:
+def ui_inputs(ui: Path, *, fixture: bool = False) -> dict[Path, Path]:
     """Map only the original UI and its explicitly referenced local image files."""
     if not ui.is_file():
         raise BuildError(f"Original Qt Designer UI not found: {ui} (supply --ui)")
@@ -57,6 +57,9 @@ def ui_inputs(ui: Path) -> dict[Path, Path]:
     main = root.find("widget")
     if root.tag != "ui" or main is None or main.get("class") != "QMainWindow":
         raise BuildError("Expected original QMainWindow Designer document")
+    is_fixture = root.findtext("class") == "OmegaPackagingProbe"
+    if is_fixture != fixture:
+        raise BuildError("Packaging probe UI is isolated from candidate builds")
     classes = {w.get("name"): w.get("class") for w in root.iter("widget")}
     missing = sorted(name for name, cls in REQUIRED_WIDGETS.items() if classes.get(name) != cls)
     if missing:
@@ -106,7 +109,7 @@ def pe_machine(path: Path) -> int:
         raise BuildError(f"Invalid Windows binary: {path.name}: {exc}") from exc
 
 
-def native_inputs(directory: Path) -> tuple[list[Path], list[Path]]:
+def native_inputs(directory: Path, *, fixture: bool = False) -> tuple[list[Path], list[Path]]:
     if not directory.is_dir():
         raise BuildError(f"Native runtime directory not found: {directory} (supply --runtime-dir)")
     binaries = sorted(p for p in directory.iterdir() if p.is_file() and
@@ -122,7 +125,7 @@ def native_inputs(directory: Path) -> tuple[list[Path], list[Path]]:
     notices = sorted(p for p in directory.iterdir() if p.is_file() and
                      p.name.lower().startswith(("license", "copying", "notice")) and
                      p.suffix.lower() in {".txt", ".md", ""})
-    if not notices or any(p.is_symlink() for p in notices):
+    if (not fixture and not notices) or any(p.is_symlink() for p in notices):
         raise BuildError("Provide original native runtime license/notice files alongside binaries")
     return binaries, notices
 
@@ -138,11 +141,15 @@ def source_inputs() -> list[Path]:
     return files
 
 
-def build(ui: Path, native: Path, output: Path) -> None:
-    assets = ui_inputs(ui)
-    binaries, notices = native_inputs(native)
+def build(ui: Path, native: Path, output: Path, *, fixture: bool = False) -> None:
+    assets = ui_inputs(ui, fixture=fixture)
+    binaries, notices = native_inputs(native, fixture=fixture)
     if sys.platform != "win32" or struct.calcsize("P") != 8:
         raise BuildError("Actual Windows x64 build requires 64-bit Python on Windows")
+    if fixture and output.suffix.lower() != ".json":
+        raise BuildError("Probe can only write a JSON evidence file")
+    if not fixture and output.suffix.lower() != ".zip":
+        raise BuildError("Candidate output must be a ZIP archive")
     if output.exists():
         raise BuildError(f"Output already exists; choose a fresh filename: {output}")
     dependencies = {name: importlib.metadata.version(name) for name in (
@@ -152,7 +159,8 @@ def build(ui: Path, native: Path, output: Path) -> None:
     sources = source_inputs()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="omega-build-") as work:
-        root = Path(work)
+        root = Path(work).resolve()
+        product = "OmegaPackagingProbe" if fixture else "Omega"
         stage = root / "stage"
         for src in sources:
             dest = stage / "omega" / src.relative_to(REPO)
@@ -161,7 +169,7 @@ def build(ui: Path, native: Path, output: Path) -> None:
         entry = stage / "omega_entry.py"
         shutil.copy2(REPO / "packaging" / "omega_entry.py", entry)
         args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-                "--onedir", "--windowed", "--noupx", "--name", "Omega",
+                "--onedir", "--windowed", "--noupx", "--name", product,
                 "--paths", str(stage), "--distpath", str(root / "dist"),
                 "--workpath", str(root / "work"), "--specpath", str(root)]
         for target, source in assets.items():
@@ -170,12 +178,16 @@ def build(ui: Path, native: Path, output: Path) -> None:
             staged.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, staged)
             args += ["--add-data", f"{staged}{os.pathsep}{target.parent.as_posix()}"]
+        if fixture:
+            marker = root / "PACKAGING_PROBE_ONLY"
+            marker.write_text("Synthetic packaging probe; no normal application launch.", encoding="utf-8")
+            args += ["--add-data", f"{marker}{os.pathsep}."]
         for binary in binaries:
-            args += ["--add-binary", f"{binary}{os.pathsep}native"]
+            args += ["--add-binary", f"{binary.resolve()}{os.pathsep}native"]
         args.append(str(entry))
         subprocess.run(args, cwd=stage, check=True)
-        bundle = root / "dist" / "Omega"
-        exe = bundle / "Omega.exe"
+        bundle = root / "dist" / product
+        exe = bundle / f"{product}.exe"
         if pe_machine(exe) != 0x8664:
             raise BuildError("Output executable is not Windows x64")
         for native_file in binaries:
@@ -188,17 +200,23 @@ def build(ui: Path, native: Path, output: Path) -> None:
         report = root / "self-test.json"
         env = os.environ.copy()
         env.update({"LOCALAPPDATA": str(root / "isolated-data"), "QT_QPA_PLATFORM": "offscreen"})
+        # Exercise from an unrelated working directory with a restricted PATH.
+        # Runtime discovery must use only the bundle plus Windows system components.
+        system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        env["PATH"] = os.pathsep.join((str(system_root / "System32"), str(system_root)))
         smoke = subprocess.run([str(exe), "--self-test", str(report)], cwd=root, env=env,
                                check=False, timeout=120)
         if not report.is_file():
             raise BuildError(f"Frozen runtime check produced no report (exit {smoke.returncode})")
         result = json.loads(report.read_text(encoding="utf-8"))
-        if smoke.returncode or not result.get("passed") or not result.get("frozen"):
+        if smoke.returncode or not result.get("passed") or not result.get("frozen") or result.get("fixture") != fixture:
             raise BuildError(f"Frozen runtime check failed: {result.get('error', result)}")
         shutil.copy2(report, bundle / "self-test.json")
         manifest = {
-            "status": "candidate_frozen_smoke_passed",
-            "qualification": "UI contract, controller import and libmpv initialization only; not full interactive playback",
+            "status": "probe_frozen_smoke_passed" if fixture else "candidate_frozen_smoke_passed",
+            "fixture": fixture,
+            "qualification": "Synthetic UI only; not Omega app qualification" if fixture else "Original UI contract, imports and synthetic media decode; not full interactive playback",
+            "runtime_checks": result,
             "python": sys.version.split()[0], "dependencies": dependencies,
             "inputs": {
                 **{f"source/{p.relative_to(REPO).as_posix()}": sha256(p) for p in sources},
@@ -210,6 +228,16 @@ def build(ui: Path, native: Path, output: Path) -> None:
             "ffmpeg_bundled": any(p.name.lower() == "ffmpeg.exe" for p in binaries),
             "exe_sha256": sha256(exe),
         }
+        if fixture:
+            # A fixture may never produce a distributable executable archive.
+            refusal = subprocess.run([str(exe)], cwd=root, env=env, check=False, timeout=20)
+            if refusal.returncode != 64:
+                raise BuildError(f"Probe did not refuse normal startup (exit {refusal.returncode})")
+            manifest["normal_startup_refused"] = True
+            with output.open("x", encoding="utf-8") as dest:
+                json.dump(manifest, dest, indent=2)
+            print("Frozen packaging probe passed; JSON evidence only, no candidate ZIP created.")
+            return
         (bundle / "build-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         archive = root / "Omega-windows-x64-candidate.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:

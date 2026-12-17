@@ -114,9 +114,9 @@ def _json_dump_atomic(target: Path, payload: Dict[str, Any], *, backup_dir: Opti
         backup_dir = target.parent / ".omega_cache" / "library_backups"
 
     try:
-        if target.exists() and target.is_file():
+        if target.exists() and target.is_file() and _json_load(target) is not None:
             backup_dir.mkdir(parents=True, exist_ok=True)
-            stamp = time.strftime("%Y%m%d-%H%M%S")
+            stamp = time.strftime("%Y%m%d-%H%M%S") + f".{time.time_ns():019d}.{uuid.uuid4().hex[:8]}"
             backup_path = backup_dir / f"{target.stem}.bak.{stamp}{target.suffix}"
             shutil.copy2(target, backup_path)
             _debug_log(f"[LIBRARY][BACKUP] path={backup_path}")

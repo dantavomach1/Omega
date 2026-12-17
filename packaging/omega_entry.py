@@ -8,6 +8,10 @@ import os
 from pathlib import Path
 import sys
 import traceback
+import tempfile
+import time
+import wave
+import struct
 
 from omega.paths import APP_ROOT, FROZEN, NATIVE_DIR, RESOURCE_ROOT, UI_PATH, ensure_mpv_dll_on_path
 
@@ -47,9 +51,42 @@ def verify_loaded_mpv() -> None:
         raise RuntimeError(f"Loaded libmpv differs from bundled runtime: {loaded}")
 
 
+def verify_media_decode(handle) -> None:
+    """Decode a generated, silent PCM WAV with null audio output; no user media."""
+    with tempfile.TemporaryDirectory(prefix="omega-decode-") as directory:
+        sample = Path(directory) / "test-silence.wav"
+        with wave.open(str(sample), "wb") as audio:
+            audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            audio.writeframes(struct.pack("<h", 0) * 16000)
+        handle.pause = True
+        handle.play(str(sample))
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            duration = handle.duration
+            if isinstance(duration, (float, int)) and abs(duration - 2.0) < 0.2:
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("Generated audio was not decoded with expected duration")
+        handle.pause = False
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            position = handle.time_pos
+            if isinstance(position, (float, int)) and position >= 0.10:
+                handle.command("stop")
+                close_deadline = time.monotonic() + 5
+                while time.monotonic() < close_deadline:
+                    if handle.idle_active:
+                        return
+                    time.sleep(0.05)
+                raise RuntimeError("Generated audio did not stop cleanly")
+            time.sleep(0.05)
+        raise RuntimeError("Generated audio playback clock did not advance")
+
+
 def self_test(report: Path) -> int:
-    """Check packaged Qt/UI and libmpv without scanning sources or playing media."""
-    result = {"passed": False, "frozen": FROZEN, "checks": []}
+    """Check bundled Qt/UI, controller import and synthetic media decode."""
+    result = {"passed": False, "frozen": FROZEN, "fixture": (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file(), "checks": []}
     try:
         ensure_mpv_dll_on_path()
         from PySide6 import QtWidgets
@@ -71,9 +108,11 @@ def self_test(report: Path) -> int:
         handle = mpv.MPV(vo="null", ao="null", config=False)
         try:
             verify_loaded_mpv()
+            result["checks"].append("native_mpv_initialization")
+            verify_media_decode(handle)
         finally:
             handle.terminate()
-        result["checks"].append("native_mpv_initialization")
+        result["checks"].append("synthetic_pcm_decode_clock")
         win.close()
         app.quit()
         result["passed"] = True
@@ -96,6 +135,9 @@ def run() -> int:
             if sys.stderr is None:
                 sys.stderr = sink
             return self_test(args.self_test)
+
+    if (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file():
+        return 64
 
     log_path = APP_ROOT / "logs" / "startup.log"
     try:

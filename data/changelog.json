@@ -1,5 +1,32 @@
 [
   {
+    "id": "WO-OMEGA-EXE-002",
+    "date": "2026-12-16",
+    "title": "Isolated frozen Windows packaging probe and recovery regression repair",
+    "area": "distribution",
+    "summary": "Exercise actual PyInstaller freezing and bundled libmpv using an explicitly marked non-distributable fixture; fix duplicate initial repository load and preserve distinct valid backups. Production candidate still gated on original UI and reviewed runtime.",
+    "files_changed": [
+      ".github/workflows/windows-candidate.yml",
+      "packaging/build_windows.py",
+      "packaging/omega_entry.py",
+      "packaging/windows_packaging_probe.py",
+      "library/manager.py",
+      "library/repository.py",
+      "tests/test_windows_packaging.py",
+      "tests/test_library_ingestion_stability.py",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall passed",
+      "13 packaging unit tests passed",
+      "3 Home tuning tests passed",
+      "7 parser/library test functions passed directly with isolated temp paths; Windows CI runs pytest normally"
+    ],
+    "notes": "No changes to main UI, playback backend/controller, media discovery, schema, private media or AMDE. Fixture mode emits only JSON evidence and refuses normal startup. Windows CI evidence pending at commit."
+  },
+  {
     "id": "WO-OMEGA-EXE-001",
     "date": "2026-12-16",
     "title": "Windows executable candidate foundation",

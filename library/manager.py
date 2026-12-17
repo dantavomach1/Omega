@@ -93,8 +93,8 @@ class LibraryManager:
         self.paths.movies_dir.mkdir(parents=True, exist_ok=True)
         self.paths.config_dir.mkdir(parents=True, exist_ok=True)
 
-        # Load/create library.json through the durable repository layer.
-        self.load_or_init()
+        # LibraryRepository.__init__ already loaded (and may have recovered)
+        # the primary. Re-loading here erases that recovery diagnostic.
 
     @property
     def data(self) -> Dict[str, Any]:

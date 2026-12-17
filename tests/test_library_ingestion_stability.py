@@ -217,6 +217,27 @@ def test_library_backup_recovery_and_health_report(tmp_path: Path) -> None:
     assert len(recovered_groups) >= 30
     assert recovered_health.total_titles == len(recovered_groups)
     assert any("backup" in str(note).lower() for note in recovered_health.notes)
+    # The primary was restored; an ordinary subsequent session must not
+    # falsely claim that it itself recovered from backup.
+    clean = LibraryManager(paths=paths)
+    assert len(clean.load_title_groups()) == len(recovered_groups)
+    assert not any("backup" in str(note).lower() for note in clean.health_check().notes)
+
+
+def test_rapid_saves_and_corrupt_primary_preserve_valid_backups(tmp_path: Path) -> None:
+    import json
+    from omega.library.repository import _json_dump_atomic
+    target = tmp_path / "library.json"
+    backups = tmp_path / "backup"
+    for version in range(4):
+        _json_dump_atomic(target, {"version": version}, backup_dir=backups)
+    saved = sorted(backups.glob("library.bak.*.json"))
+    assert len(saved) == 3
+    assert {json.loads(file.read_text())["version"] for file in saved} == {0, 1, 2}
+    target.write_text("{ deliberately corrupt", encoding="utf-8")
+    _json_dump_atomic(target, {"version": 2}, backup_dir=backups)
+    assert sorted(backups.glob("library.bak.*.json")) == saved
+    assert {json.loads(file.read_text())["version"] for file in saved} == {0, 1, 2}
 
 
 def test_fake_library_smoke_finishes_quickly(tmp_path: Path) -> None:

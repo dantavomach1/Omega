@@ -38,6 +38,25 @@ class WindowsPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(builder.BuildError, "Original Qt Designer UI not found"):
             builder.ui_inputs(self.root / "missing.ui")
 
+    def test_fixture_ui_cannot_pass_candidate_preflight(self):
+        ui = self.fake_ui()
+        ui.write_text(ui.read_text().replace('<ui version="4.0">', '<ui version="4.0"><class>OmegaPackagingProbe</class>'), encoding="utf-8")
+        with self.assertRaisesRegex(builder.BuildError, "isolated"):
+            builder.ui_inputs(ui)
+        self.assertIn(Path("ui/main_v2.ui"), builder.ui_inputs(ui, fixture=True))
+        with self.assertRaisesRegex(builder.BuildError, "isolated"):
+            builder.ui_inputs(self.fake_ui(), fixture=True)
+
+    def test_probe_can_only_return_evidence(self):
+        ui = self.fake_ui()
+        ui.write_text(ui.read_text().replace('<ui version="4.0">', '<ui version="4.0"><class>OmegaPackagingProbe</class>'), encoding="utf-8")
+        dll = self.fake_pe("libmpv-2.dll")
+        with patch.object(sys, "platform", "win32"):
+            with self.assertRaisesRegex(builder.BuildError, "JSON evidence"):
+                builder.build(ui, self.root, self.root / "must-not-exist.zip", fixture=True)
+        self.assertFalse((self.root / "must-not-exist.zip").exists())
+        self.assertTrue(dll.exists())
+
     def test_widget_contract_is_enforced(self):
         with self.assertRaisesRegex(builder.BuildError, "navPlayerBtn"):
             builder.ui_inputs(self.fake_ui(omit="navPlayerBtn"))
