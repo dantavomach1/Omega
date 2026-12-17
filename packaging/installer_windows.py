@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
 import time
 
 
@@ -74,7 +76,10 @@ def validate_payload(bundle: Path, seal: dict, *, fixture: bool) -> None:
         build = json.loads((bundle / "build-manifest.json").read_text(encoding="utf-8"))
         if (build["fixture"] is not fixture or build["exe_sha256"] != files[f"{product}.exe"] or
                 not all(build[key]["passed"] is True and build[key]["fixture"] is fixture and
-                        build[key]["frozen"] is True for key in ("runtime_checks", "startup_checks"))):
+                        build[key]["frozen"] is True for key in ("runtime_checks", "startup_checks")) or
+                build["recovery_checks"]["passed"] is not True or
+                build["recovery_checks"]["frozen"] is not True or
+                build["recovery_checks"]["fixture"] is not fixture):
             raise InstallerError("Unqualified bundle")
         if fixture and build.get("normal_startup_refused") is not True:
             raise InstallerError("Fixture did not refuse normal launch")
@@ -228,6 +233,40 @@ def check_install_registration(seal: dict, expected: bool) -> None:
         raise InstallerError(f"Unexpected uninstall registration or Start Menu shortcut for {rid}")
 
 
+def qualify_cross_release_lock(first: Path, second: Path, env: dict) -> None:
+    """Use two actual installed executable paths against one isolated state root."""
+    with tempfile.TemporaryDirectory(prefix="omega-runtime-probe-") as directory:
+        fixture = Path(directory).resolve()
+        token = uuid.uuid4().hex
+        (fixture / "authorization").write_text(token, encoding="ascii")
+        child_env = dict(env, OMEGA_RUNTIME_PROBE_ROOT=str(fixture), OMEGA_RUNTIME_PROBE_TOKEN=token)
+        journal = fixture / "OmegaTest" / "runtime" / "session.json"
+        a = first / "OmegaPackagingProbe.exe"
+        b = second / "OmegaPackagingProbe.exe"
+        owner = subprocess.Popen([str(a), "--runtime-probe", "hold"], cwd=fixture, env=child_env)
+        try:
+            deadline = time.monotonic() + 15
+            while not (fixture / "holder-ready").exists():
+                if owner.poll() is not None or time.monotonic() >= deadline:
+                    raise InstallerError("Installed release A did not acquire the shared lock")
+                time.sleep(0.05)
+            state = journal.read_bytes()
+            blocked = subprocess.run([str(b), "--runtime-probe", "clean"], cwd=fixture, env=child_env,
+                                     check=False, timeout=20)
+            if blocked.returncode != 75 or journal.read_bytes() != state:
+                raise InstallerError("Installed release B did not respect release A's lock")
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+            owner.wait(timeout=15)
+        restarted = subprocess.run([str(b), "--runtime-probe", "clean"], cwd=fixture, env=child_env,
+                                   check=False, timeout=20)
+        observed = json.loads(journal.read_text(encoding="utf-8"))
+        if (restarted.returncode != 0 or observed["previous_status"] != "active" or
+                observed["status"] != "clean"):
+            raise InstallerError("Installed release B could not recover after release A terminated")
+
+
 def qualify_installer(bundle: Path, root: Path, env: dict) -> dict:
     """Actual Windows installation lifecycle, fixture only; no executable artifacts."""
     fixture_root = root / "installer-test" / "LocalAppData"
@@ -259,6 +298,8 @@ def qualify_installer(bundle: Path, root: Path, env: dict) -> dict:
         checks.append(f"release_{index}_installed_hashes_registration_shortcut_and_startup")
         if digest(sentinel) != original:
             raise InstallerError("Install changed independent synthetic user state")
+    qualify_cross_release_lock(installs[0], installs[1], env)
+    checks.append("installed_releases_share_lock_and_recover_after_forced_exit")
     # A same-release reinstall is rejected; the existing bytes may not change.
     run_setup(root / "ProbeSetup2.exe", expected_success=False)
     installed_payload_matches(installs[1], seal_b)

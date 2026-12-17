@@ -197,7 +197,7 @@ class WindowsPackagingTests(unittest.TestCase):
         checks = {"passed": True, "fixture": fixture, "frozen": True}
         (bundle / "build-manifest.json").write_text(json.dumps({
             "fixture": fixture, "exe_sha256": installer.digest(exe),
-            "runtime_checks": checks, "startup_checks": checks,
+            "runtime_checks": checks, "startup_checks": checks, "recovery_checks": checks,
             "normal_startup_refused": fixture,
         }), encoding="utf-8")
         return bundle

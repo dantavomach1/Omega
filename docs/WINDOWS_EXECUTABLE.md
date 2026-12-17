@@ -56,7 +56,7 @@ and required source/notice obligations must be resolved before distribution.
 Frozen resources are read from PyInstaller's bundle; user library state,
 profiles and caches use `%LOCALAPPDATA%\Omega\Media` and configuration uses
 `%LOCALAPPDATA%\Omega\config`. Startup errors go to
-`%LOCALAPPDATA%\Omega\logs\startup.log`. Source launches use their original
+`%LOCALAPPDATA%\Omega\logs\startup-<session-id>.log`. Source launches use their original
 project root. No existing files are copied, migrated or deleted automatically;
 a new executable starts with separate user state. Use the library's existing
 source folder controls to point it at existing media.
@@ -171,3 +171,39 @@ The two payloads use the same app code, not two independently developed Omega
 versions. Only JSON evidence leaves the runner. The genuine UI/runtime
 candidate remains blocked; actual owner-machine installer UX, Windows
 SmartScreen, privileges, and existing-library rollback require acceptance.
+
+
+### WO-OMEGA-EXE-005 — crash evidence and session ownership
+
+Lock-aware frozen releases acquire an OS-enforced file lock under
+`%LOCALAPPDATA%\Omega\runtime\instance.lock` before opening any application
+data or writing a session journal. A competing release exits with code 75
+and a clear notice; the existing session keeps running. The lock file must
+not be deleted; the OS releases its lock on process termination. Old
+pre-lock executables and source launches are not coordinated by this gate.
+
+The atomic `runtime/session.json` journal records the session ID, PID,
+last observed exit state and unique log filename. A prior active, failed,
+callback-error or unreadable journal causes a recovery notice and then
+normal startup; no automatic deletion or reset of user data. Each session's
+log is retained separately; native faulthandler output is best-effort.
+Logs may contain private paths and are never uploaded automatically.
+Logs can grow over time. This is not a repair of every failure or a
+guarantee of durability on abrupt physical power loss.
+
+ProfileStore now writes JSON via same-directory flush and replace, preserves
+the previous structurally valid profile file as `profiles.json.last-good`,
+and recovers it if the primary is unreadable. Before replacing an invalid
+primary, it preserves those bytes in a uniquely named local corrupt-state
+copy. A write failure logs a warning rather than truncating the profile.
+This preserves one prior snapshot, not necessarily the latest unsaved edits.
+The library repository's existing atomic saves and backup behavior are unchanged.
+
+A required frozen `--runtime-test REPORT_JSON` uses only disposable
+synthetic data. It runs competing OS processes, forcibly terminates the
+holder, proves restart and previous-log retention, evaluates failure and
+callback classification, and verifies profile recovery. The installer probe
+also exercises the same shared lock with two separately installed fixture
+release executable paths. These are not real owner-data, physical power-loss
+or real GPU crash tests. Full offline user-data backup/restore and cross-schema
+rollback still require a separate qualification pass.

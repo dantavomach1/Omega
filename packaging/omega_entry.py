@@ -5,6 +5,8 @@ import argparse
 import ctypes
 import json
 import os
+import subprocess
+import uuid
 from pathlib import Path
 import sys
 import traceback
@@ -282,12 +284,165 @@ def configure_test_environment(root: Path) -> None:
     os.environ.pop("TMDB_READ_TOKEN", None)
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+def runtime_probe_child(mode: str) -> int:
+    """Guard test children may touch only a parent-authorized fresh temp fixture."""
+    from omega.app.runtime_session import run_guarded
+    directory = Path(os.environ.get("OMEGA_RUNTIME_PROBE_ROOT", "")).resolve()
+    token = os.environ.get("OMEGA_RUNTIME_PROBE_TOKEN", "")
+    if (directory.parent != Path(tempfile.gettempdir()).resolve() or
+            not directory.name.startswith("omega-runtime-probe-") or
+            len(token) != 32 or not all(ch in "0123456789abcdef" for ch in token) or
+            not (directory / "authorization").is_file() or
+            (directory / "authorization").read_text(encoding="ascii") != token):
+        return 65
+    root = directory / "OmegaTest"
+    def launch():
+        if mode == "hold":
+            print("synthetic owner active", flush=True)
+            (directory / "holder-ready").write_text("ready", encoding="ascii")
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
+            return 2
+        if mode == "failure":
+            raise RuntimeError("synthetic startup failure")
+        if mode == "callback":
+            try:
+                raise ValueError("synthetic callback failure")
+            except ValueError:
+                sys.excepthook(*sys.exc_info())
+        return 0
+
+    def notify(title, detail):
+        if title == "Omega recovery notice":
+            (directory / f"recovery-{mode}.txt").write_text(detail, encoding="utf-8")
+
+    return run_guarded(root, launch, notify)
+
+
+def runtime_test(report: Path) -> int:
+    """Exercise actual competing frozen processes, forced exit and restart."""
+    from omega.app.runtime_session import ALREADY_RUNNING
+    from omega.app.profiles import ProfileStore
+    frozen = bool(getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"))
+    result = {"passed": False, "frozen": frozen,
+              "fixture": frozen and (Path(sys._MEIPASS) / "PACKAGING_PROBE_ONLY").is_file(), "checks": []}
+    try:
+        if not result["frozen"]:
+            raise RuntimeError("Runtime qualification requires the frozen executable")
+        with tempfile.TemporaryDirectory(prefix="omega-runtime-probe-") as directory:
+            fixture = Path(directory).resolve()
+            token = uuid.uuid4().hex
+            (fixture / "authorization").write_text(token, encoding="ascii")
+            env = os.environ.copy()
+            env.update({"OMEGA_RUNTIME_PROBE_ROOT": str(fixture), "OMEGA_RUNTIME_PROBE_TOKEN": token})
+            env.pop("TMDB_READ_TOKEN", None)
+            root = fixture / "OmegaTest"
+            journal = root / "runtime" / "session.json"
+            command = [sys.executable, "--runtime-probe"]
+
+            def run_child(mode, expected):
+                proc = subprocess.run([*command, mode], cwd=fixture, env=env, check=False, timeout=20)
+                if proc.returncode != expected:
+                    raise RuntimeError(f"Runtime probe {mode} exited {proc.returncode}; expected {expected}")
+                return json.loads(journal.read_text(encoding="utf-8"))
+
+            holder = subprocess.Popen([*command, "hold"], cwd=fixture, env=env)
+            try:
+                deadline = time.monotonic() + 15
+                while not (fixture / "holder-ready").exists():
+                    if holder.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("Lock-holder did not start")
+                    time.sleep(0.05)
+                original = journal.read_bytes()
+                active = json.loads(original)
+                active_log = root / "logs" / active["log"]
+                original_log = active_log.read_bytes()
+                if active["status"] != "active":
+                    raise RuntimeError("Lock-holder session was not active")
+                run_child("clean", ALREADY_RUNNING)
+                if (journal.read_bytes() != original or active_log.read_bytes() != original_log or
+                        len(list((root / "logs").glob("startup-*.log"))) != 1):
+                    raise RuntimeError("Rejected second instance altered the active journal or logs")
+                result["checks"].append("second_frozen_process_refused_without_state_changes")
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+                holder.wait(timeout=15)
+
+            recovered = run_child("clean", 0)
+            if (recovered["status"] != "clean" or recovered["previous_status"] != "active" or
+                    recovered["previous_log"] != active["log"] or
+                    active_log.read_bytes() != original_log or
+                    not (fixture / "recovery-clean.txt").is_file()):
+                raise RuntimeError("Forced process exit did not preserve crash evidence and allow restart")
+            result["checks"].append("os_released_lock_after_forced_exit_and_recovery_notice")
+            failed = run_child("failure", 1)
+            if (failed["status"] != "failed" or
+                    "synthetic startup failure" not in (root / "logs" / failed["log"]).read_text(encoding="utf-8")):
+                raise RuntimeError("Startup failure not classified or logged")
+            result["checks"].append("failed_startup_retains_traceback")
+            callbacks = run_child("callback", 0)
+            if (callbacks["status"] != "completed_with_errors" or callbacks["callback_errors"] != 1 or
+                    callbacks["previous_status"] != "failed" or
+                    not (fixture / "recovery-callback.txt").is_file()):
+                raise RuntimeError("Callback failure not retained or classified")
+            result["checks"].append("callback_exception_and_prior_failure_classified")
+            (fixture / "recovery-clean.txt").unlink(missing_ok=True)
+            final = run_child("clean", 0)
+            if final["status"] != "clean" or final["previous_status"] != "completed_with_errors":
+                raise RuntimeError("Clean restart did not settle session state")
+            result["checks"].append("clean_exit_after_error")
+
+            # Verify the exact shipped ProfileStore recovers synthetic last-good data.
+            profile = fixture / "synthetic-profiles.json"
+            store = ProfileStore(profile, default_state_factory=lambda: {})
+            store.load()
+            store.active_state()["fixture_value"] = "preserved"
+            store.save()
+            store.active_state()["fixture_value"] = "newer"
+            store.save()
+            profile.write_bytes(b"{ malformed synthetic state")
+            recovered_store = ProfileStore(profile, default_state_factory=lambda: {})
+            recovered_store.load()
+            if recovered_store.active_state().get("fixture_value") != "preserved":
+                raise RuntimeError("Profile last-good state did not recover")
+            recovered_store.save()
+            if not list(profile.parent.glob(profile.name + ".corrupt-*")):
+                raise RuntimeError("Malformed profile was not preserved")
+            result["checks"].append("profile_last_good_recovery_and_corrupt_original_preserved")
+            result["passed"] = True
+    except Exception:
+        result["error"] = traceback.format_exc()
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return 0 if result["passed"] else 1
+
+
+def show_notice(title: str, detail: str) -> None:
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, detail, title, 0x40)
+    else:
+        print(f"{title}: {detail}", file=sys.stderr)
+
+
 def run() -> int:
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--self-test", type=Path, metavar="REPORT_JSON")
     modes.add_argument("--startup-test", type=Path, metavar="REPORT_JSON")
+    modes.add_argument("--runtime-test", type=Path, metavar="REPORT_JSON")
+    modes.add_argument("--runtime-probe", choices=("hold", "clean", "failure", "callback"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.runtime_probe:
+        return runtime_probe_child(args.runtime_probe) if getattr(sys, "frozen", False) else 65
+    if args.runtime_test:
+        with open(os.devnull, "w", encoding="utf-8") as sink:
+            if sys.stdout is None:
+                sys.stdout = sink
+            if sys.stderr is None:
+                sys.stderr = sink
+            return runtime_test(args.runtime_test.resolve())
     if args.self_test or args.startup_test:
         if not getattr(sys, "frozen", False):
             return 65
@@ -308,31 +463,20 @@ def run() -> int:
     if (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file():
         return 64
 
-    log_path = APP_ROOT / "logs" / "startup.log"
+    from omega.app.runtime_session import run_guarded
+
+    def launch():
+        ensure_mpv_dll_on_path()
+        from omega.main import main
+        return main()
+
     try:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("w", encoding="utf-8", buffering=1) as log:
-            if sys.stdout is None:
-                sys.stdout = log
-            if sys.stderr is None:
-                sys.stderr = log
-            try:
-                ensure_mpv_dll_on_path()
-                from omega.main import main
-                main()
-            except Exception:
-                traceback.print_exc(file=log)
-                raise
+        return run_guarded(APP_ROOT, launch, show_notice)
     except Exception as exc:
-        if sys.platform == "win32":
-            ctypes.windll.user32.MessageBoxW(
-                None, f"Omega could not start.\n\n{type(exc).__name__}: {exc}\n\nLog: {log_path}",
-                "Omega startup error", 0x10,
-            )
-        else:
-            raise
+        show_notice("Omega startup error",
+                    f"Omega could not start safely.\n\n{type(exc).__name__}: {exc}\n"
+                    f"Diagnostics directory: {APP_ROOT / 'logs'}")
         return 1
-    return 0
 
 
 if __name__ == "__main__":

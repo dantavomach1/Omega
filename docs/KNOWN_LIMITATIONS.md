@@ -29,3 +29,5 @@
 - WO-OMEGA-EXE-003 adds isolated controller startup/empty Home/Player navigation checks to the packaging gate. Synthetic fixture results are not evidence of genuine UI fidelity, GPU playback, or owner-library behavior.
 
 - WO-OMEGA-EXE-004 adds side-by-side releases and payload seals. Binary rollback does not reverse data-schema migrations. Real candidate installation, signing/SmartScreen and owner-library data migration remain unqualified; do not run multiple releases against one library.
+
+- WO-OMEGA-EXE-005 adds lock-aware frozen session ownership, separate crash logs and last-good profile recovery. Pre-lock releases/source launches, physical power loss, complete user-data backup/restore and cross-schema migration remain outside this qualification.

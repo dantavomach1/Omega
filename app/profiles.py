@@ -3,8 +3,11 @@ from __future__ import annotations
 import copy
 import json
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
+from omega.app.state_io import atomic_write_bytes, atomic_write_json
 
 
 PROFILE_LIMIT = 5
@@ -39,15 +42,14 @@ class ProfileStore:
         }
 
     def load(self) -> Dict[str, Any]:
-        raw_obj: Dict[str, Any] = {}
-        try:
-            if self.path.exists() and self.path.is_file():
-                raw = self.path.read_text(encoding="utf-8", errors="ignore")
-                parsed = json.loads(raw) if raw.strip() else {}
-                if isinstance(parsed, dict):
-                    raw_obj = parsed
-        except Exception:
-            raw_obj = {}
+        raw_obj = self._read_valid_store(self.path)
+        if raw_obj is None:
+            raw_obj = self._read_valid_store(self._backup_path())
+            if raw_obj is not None:
+                print("[OMEGA][PROFILE] recovered profiles from last-good backup")
+            elif self.path.exists():
+                print("[OMEGA][PROFILE] primary profile state is unreadable; no valid backup")
+        raw_obj = raw_obj or {}
 
         profiles_raw = raw_obj.get("profiles", [])
         active_profile_id = str(raw_obj.get("active_profile_id") or "").strip()
@@ -79,15 +81,44 @@ class ProfileStore:
         }
         return copy.deepcopy(self._data)
 
+    def _backup_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".last-good")
+
+    @staticmethod
+    def _parse_valid_store(raw: bytes) -> Optional[Dict[str, Any]]:
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+            if isinstance(parsed, dict) and isinstance(parsed.get("profiles"), list) and any(
+                isinstance(profile, dict) for profile in parsed["profiles"]
+            ):
+                return parsed
+        except (UnicodeError, ValueError):
+            pass
+        return None
+
+    @classmethod
+    def _read_valid_store(cls, path: Path) -> Optional[Dict[str, Any]]:
+        try:
+            return cls._parse_valid_store(path.read_bytes())
+        except OSError:
+            return None
+
     def save(self) -> None:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
-                json.dumps(self._data, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+            if self.path.exists():
+                previous = self.path.read_bytes()
+                if self._parse_valid_store(previous) is not None:
+                    atomic_write_bytes(self._backup_path(), previous)
+                else:
+                    # Never overwrite the last-good backup with malformed bytes.
+                    # Keep the malformed original locally before replacing it.
+                    quarantine = self.path.with_name(self.path.name + ".corrupt-" + uuid.uuid4().hex)
+                    atomic_write_bytes(quarantine, previous)
+                    print("[OMEGA][PROFILE] unreadable primary preserved for review")
+            atomic_write_json(self.path, self._data)
+        except Exception as exc:
+            # Keep the UI usable but leave a visible diagnostic for a failed save.
+            print(f"[OMEGA][PROFILE] save failed: {type(exc).__name__}: {exc}")
 
     def data(self) -> Dict[str, Any]:
         return self._data

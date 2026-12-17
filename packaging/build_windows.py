@@ -226,12 +226,23 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False,
                 not startup_result.get("frozen") or startup_result.get("fixture") != fixture):
             raise BuildError(f"Frozen controller startup failed: {startup_result}")
         shutil.copy2(startup_report, bundle / "startup-test.json")
+        recovery_report = root / "runtime-test.json"
+        recovery = subprocess.run([str(exe), "--runtime-test", str(recovery_report)], cwd=root,
+                                  env=env, check=False, timeout=120)
+        if not recovery_report.is_file():
+            raise BuildError(f"Frozen recovery check produced no report (exit {recovery.returncode})")
+        recovery_result = json.loads(recovery_report.read_text(encoding="utf-8"))
+        if (recovery.returncode or not recovery_result.get("passed") or
+                not recovery_result.get("frozen") or recovery_result.get("fixture") != fixture):
+            raise BuildError(f"Frozen recovery check failed: {recovery_result}")
+        shutil.copy2(recovery_report, bundle / "runtime-test.json")
         manifest = {
             "status": "probe_frozen_smoke_passed" if fixture else "candidate_frozen_smoke_passed",
             "fixture": fixture,
             "qualification": "Synthetic UI only; not Omega app qualification" if fixture else "Original UI startup, profile selection, Home navigation and synthetic media decode; not full interactive playback",
             "runtime_checks": result,
             "startup_checks": startup_result,
+            "recovery_checks": recovery_result,
             "python": sys.version.split()[0], "dependencies": dependencies,
             "inputs": {
                 **{f"source/{p.relative_to(REPO).as_posix()}": sha256(p) for p in sources},

@@ -1,5 +1,30 @@
 [
   {
+    "id": "WO-OMEGA-EXE-005",
+    "date": "2026-12-16",
+    "title": "Frozen single-instance ownership, session diagnostics and profile recovery",
+    "area": "distribution",
+    "summary": "Require OS-backed per-data-root locking before normal frozen startup; add durable active/clean/failed journal, unique startup logs, recovery notice and native fault logging. Atomically write profiles, retain prior valid state and preserve malformed originals. Require frozen process termination/restart and cross-installed-release lock tests.",
+    "files_changed": [
+      "app/state_io.py",
+      "app/runtime_session.py",
+      "app/profiles.py",
+      "packaging/omega_entry.py",
+      "packaging/build_windows.py",
+      "packaging/installer_windows.py",
+      "tests/test_runtime_session.py",
+      "tests/test_windows_packaging.py",
+      ".github/workflows/windows-candidate.yml",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall passed; 7 session/profile, 20 packaging and 3 Home tuning tests passed including real process kill and relaunch; Windows frozen qualification pending at commit"
+    ],
+    "notes": "WO-OMEGA-EXE-004 Windows run 49975391860 passed 30/30 tests and actual fixture installation/rollback/uninstall. No original UI/controller/playback/library-schema changes or personal data. Profile storage write behavior intentionally hardened; full backup/restore remains separate."
+  },
+  {
     "id": "WO-OMEGA-EXE-004",
     "date": "2026-12-16",
     "title": "Verified-payload per-user installer and side-by-side release lifecycle",
