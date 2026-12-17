@@ -9,3 +9,7 @@ Initial source upload. Private media libraries, runtime caches, generated thumbn
 ## Privacy / Size Rules
 
 Do not commit media folders, video/audio/subtitle files, generated thumbnails, cache folders, local library state, secrets, or environment files.
+
+## Windows executable candidate
+
+See [Windows executable build and prerequisites](docs/WINDOWS_EXECUTABLE.md). The original UI and native runtime are not in this source snapshot, so no runnable executable is published yet.

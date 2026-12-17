@@ -1,0 +1,99 @@
+name: Omega Windows candidate
+
+on:
+  push:
+    branches:
+      - "foundation/omega-windows-exe-001"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runtime_zip_url:
+        description: "HTTPS URL for reviewed, flat x64 libmpv runtime ZIP (no credentials)"
+        required: true
+        type: string
+      runtime_zip_sha256:
+        description: "Exact SHA-256 for that ZIP"
+        required: true
+        type: string
+      confirm_distribution:
+        description: "I have reviewed the source/UI/native assets and authorize a candidate artifact in this public repository"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  packaging-checks:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: omega
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: omega
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Compile source
+        run: python -m compileall -q .
+      - name: Packaging contracts
+        run: python -m unittest discover -s tests -p test_windows_packaging.py -v
+      - name: Home tuning contracts
+        run: python -m unittest discover -s tests -p test_tuning_contract.py -v
+
+  source-regression:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: omega
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: omega
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - run: python -m pip install pytest
+      - run: python -m pytest -q
+
+  build-candidate:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_distribution
+    needs: packaging-checks
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: omega
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: omega
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Fail early if the original UI is absent or incompatible
+        run: python -c "import runpy; from pathlib import Path; b=runpy.run_path('packaging/build_windows.py'); b['ui_inputs'](Path('ui/main_v2.ui'))"
+      - name: Install packaging dependencies
+        run: python -m pip install -r packaging/requirements-windows.txt
+      - name: Fetch reviewed, checksum-pinned native binaries
+        env:
+          RUNTIME_ZIP_URL: ${{ inputs.runtime_zip_url }}
+          RUNTIME_ZIP_SHA256: ${{ inputs.runtime_zip_sha256 }}
+        run: python packaging/fetch_runtime.py "$env:RUNTIME_ZIP_URL" "$env:RUNTIME_ZIP_SHA256" build/native
+      - name: Create and verify candidate
+        run: python packaging/build_windows.py --ui ui/main_v2.ui --runtime-dir build/native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omega-windows-x64-candidate
+          path: omega/dist/Omega-windows-x64-candidate.zip
+          if-no-files-found: error
+          retention-days: 7

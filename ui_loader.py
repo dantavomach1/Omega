@@ -1,5 +1,5 @@
 # omega/ui_loader.py
-from PySide6.QtCore import QFile
+from PySide6.QtCore import QDir, QFile
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QMainWindow
 
@@ -16,8 +16,11 @@ def load_main_window() -> QMainWindow:
         raise RuntimeError(f"Could not open UI file: {UI_PATH}")
 
     loader = QUiLoader()
-    win = loader.load(f)
-    f.close()
+    loader.setWorkingDirectory(QDir(str(UI_PATH.parent)))
+    try:
+        win = loader.load(f)
+    finally:
+        f.close()
 
     if win is None:
         raise RuntimeError("QUiLoader failed to load the UI (win is None).")

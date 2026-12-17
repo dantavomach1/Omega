@@ -1,0 +1,78 @@
+# Omega Windows executable — candidate track
+
+Status: packaging implementation; **no executable has been built yet**.
+This source snapshot lacks the original Designer UI and native playback runtime.
+
+## Required inputs
+
+- Original project-level `ui/main_v2.ui` (not tracked in any known Omega commit).
+  Do not reconstruct it from a guessed layout. Supply the exact local file, plus
+  any image resources it refers to. For cloud builds, review before adding to
+  `Omega/ui/main_v2.ui`; the repository is public. UI references to compiled Qt
+  resource files need a separate registration pass.
+- A reviewed **x64 libmpv runtime**: exactly one compatible libmpv DLL, its
+  required DLL dependencies, and original license/notice material in a dedicated
+  folder. A standalone `mpv.exe` is not sufficient.
+- Optional x64 `ffmpeg.exe` (and required dependencies and notices) for thumbnails.
+  Without FFmpeg, thumbnails can be unavailable under the existing behavior.
+- Windows x64 and Python 3.12 for building. End users will not need installed
+  Python or PySide6. `TMDB_READ_TOKEN` remains optional user configuration;
+  never package a real credential.
+
+The current build refuses absent, malformed or mismatched inputs before freezing.
+Supply the original resources rather than a synthetic UI or private library.
+
+## Local build from a repository checkout
+
+From the Omega repo folder with Python 3.12 on Windows:
+
+```text
+python -m pip install -r packaging/requirements-windows.txt
+python packaging/build_windows.py --check --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native"
+python packaging/build_windows.py --ui "C:\path\to\ui\main_v2.ui" --runtime-dir "C:\path\to\reviewed-native"
+```
+
+The builder produces `dist/Omega-windows-x64-candidate.zip` only after Windows
+frozen smoke verification. Unzip the **entire** Omega directory and double-click
+`Omega.exe`. The internal directory must stay alongside it. One-folder
+distribution is deliberate: Qt plugins and native playback dependencies can
+be inspected and diagnosed. No installer, publisher signature, or one-file
+bundle is promised yet.
+
+## Remote build (GitHub Actions)
+
+The branch's source and packaging tests run separately from building. Once
+the workflow is available for manual dispatch and the reviewed UI is present
+in Git, use the `Omega Windows candidate` workflow with a reviewed HTTPS
+runtime ZIP URL and exact SHA-256. The ZIP must be flat and contain only
+the required DLLs, optional FFmpeg executable, original license/notice files.
+Do not put credentials in the URL or private assets into a public repo or
+artifact; the workflow requires explicit authorization before artifact creation.
+No third-party runtime is downloaded implicitly; public redistribution rights
+and required source/notice obligations must be resolved before distribution.
+
+## Runtime storage and checks
+
+Frozen resources are read from PyInstaller's bundle; user library state,
+profiles and caches use `%LOCALAPPDATA%\Omega\Media` and configuration uses
+`%LOCALAPPDATA%\Omega\config`. Startup errors go to
+`%LOCALAPPDATA%\Omega\logs\startup.log`. Source launches use their original
+project root. No existing files are copied, migrated or deleted automatically;
+a new executable starts with separate user state. Use the library's existing
+source folder controls to point it at existing media.
+
+The builder records exact input hashes and resolved package versions,
+validates the executable architecture, and launches `Omega.exe --self-test
+REPORT_JSON` in an isolated per-user directory. It checks frozen path isolation,
+Qt loading of the original UI and required widgets, controller imports, and
+native libmpv initialization with null audio/video output. It does **not**
+instantiate the full controller, scan the owner's library, verify GPU/audio
+playback, or validate Home/profile/shuffle behavior. Manual Windows acceptance
+remains necessary, especially actual playback and existing-library migration.
+
+## Independent regression issue
+
+The existing backup-recovery health notes test fails on both the original
+snapshot and this change in the Linux test environment. The packaging track
+does not alter backup semantics to make it pass. Full regression is reported
+separately from packaging checks; this is not a production-qualified release.

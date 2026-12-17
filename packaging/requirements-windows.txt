@@ -1,0 +1,4 @@
+# Direct dependency versions. The build manifest captures resolved transitive versions.
+PySide6==6.8.3
+python-mpv==1.0.8
+PyInstaller==6.22.3

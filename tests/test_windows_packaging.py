@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+import runpy
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO.parent))
+spec = importlib.util.spec_from_file_location("omega_build_test", REPO / "packaging" / "build_windows.py")
+builder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(builder)
+
+
+class WindowsPackagingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def fake_ui(self, extra="", omit=""):
+        folder = self.root / "ui"
+        folder.mkdir(exist_ok=True)
+        ui = folder / "main_v2.ui"
+        widgets = "".join(f'<widget class="{cls}" name="{name}"/>' for name, cls in
+                          builder.REQUIRED_WIDGETS.items() if name != omit)
+        ui.write_text(f'<ui version="4.0"><widget class="QMainWindow" name="MainWindow">{widgets}{extra}</widget></ui>', encoding="utf-8")
+        return ui
+
+    def test_original_ui_absence_is_blocked(self):
+        with self.assertRaisesRegex(builder.BuildError, "Original Qt Designer UI not found"):
+            builder.ui_inputs(self.root / "missing.ui")
+
+    def test_widget_contract_is_enforced(self):
+        with self.assertRaisesRegex(builder.BuildError, "navPlayerBtn"):
+            builder.ui_inputs(self.fake_ui(omit="navPlayerBtn"))
+
+    def test_ui_only_copies_explicit_relative_assets(self):
+        assets = self.root / "assets"
+        assets.mkdir()
+        image = assets / "cover.png"
+        image.write_bytes(b"synthetic image fixture")
+        ui = self.fake_ui('<property name="pixmap"><pixmap>../assets/cover.png</pixmap></property>')
+        self.assertEqual(builder.ui_inputs(ui), {Path("ui/main_v2.ui"): ui, Path("assets/cover.png"): image})
+
+    def test_absolute_asset_reference_rejected(self):
+        ui = self.fake_ui('<property name="pixmap"><pixmap>C:/private/picture.png</pixmap></property>')
+        with self.assertRaisesRegex(builder.BuildError, "absolute"):
+            builder.ui_inputs(ui)
+
+    def test_qrc_reference_rejected(self):
+        ui = self.fake_ui()
+        ui.write_text(ui.read_text().replace("</ui>", '<resources><include location="icons.qrc"/></resources></ui>'))
+        with self.assertRaisesRegex(builder.BuildError, "qrc"):
+            builder.ui_inputs(ui)
+
+    def fake_pe(self, name, machine=0x8664):
+        binary = self.root / name
+        data = bytearray(0x86)
+        data[:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x80)
+        data[0x80:0x84] = b"PE\x00\x00"
+        struct.pack_into("<H", data, 0x84, machine)
+        binary.write_bytes(data)
+        return binary
+
+    def test_x64_runtime_and_notice_allowlist(self):
+        dll = self.fake_pe("libmpv-2.dll")
+        ffmpeg = self.fake_pe("ffmpeg.exe")
+        notice = self.root / "LICENSE.txt"
+        notice.write_text("Synthetic test notice", encoding="utf-8")
+        (self.root / "not-for-bundle.json").write_text("{}")
+        binaries, notices = builder.native_inputs(self.root)
+        self.assertEqual(set(binaries), {dll, ffmpeg})
+        self.assertEqual(notices, [notice])
+
+    def test_wrong_arch_and_duplicate_native_rejected(self):
+        dll = self.fake_pe("libmpv-2.dll", 0x14C)
+        with self.assertRaisesRegex(builder.BuildError, "x64"):
+            builder.native_inputs(self.root)
+        dll.unlink()
+        self.fake_pe("libmpv-2.dll")
+        self.fake_pe("mpv-2.dll")
+        with self.assertRaisesRegex(builder.BuildError, "exactly one"):
+            builder.native_inputs(self.root)
+
+    def test_native_notices_required(self):
+        self.fake_pe("libmpv-2.dll")
+        with self.assertRaisesRegex(builder.BuildError, "license"):
+            builder.native_inputs(self.root)
+
+    def test_frozen_paths_separate_runtime_and_resources(self):
+        resources = self.root / "install" / "_internal"
+        local = self.root / "local"
+        with patch.object(sys, "frozen", True, create=True), patch.object(sys, "_MEIPASS", str(resources), create=True), patch.dict(os.environ, {"LOCALAPPDATA": str(local)}):
+            paths = runpy.run_path(str(REPO / "paths.py"))
+        self.assertEqual(paths["APP_ROOT"], local / "Omega")
+        self.assertEqual(paths["UI_PATH"], resources / "ui" / "main_v2.ui")
+        self.assertEqual(paths["NATIVE_DIR"], resources / "native")
+        self.assertFalse(paths["MEDIA_DIR"].is_relative_to(resources))
+
+    def test_source_runtime_root_unchanged(self):
+        from omega.paths import APP_ROOT
+        from omega.library.manager import LibraryPaths
+        self.assertEqual(APP_ROOT, REPO.parent)
+        self.assertEqual(LibraryPaths.from_here().project_root, APP_ROOT)
+
+    def test_packaging_excludes_private_state_and_backups(self):
+        paths = {p.relative_to(REPO).as_posix() for p in builder.source_inputs()}
+        self.assertIn("player/controller.py", paths)
+        self.assertNotIn("player/controller_v2_pre_skeleton_rebuild.py", paths)
+        self.assertNotIn("player/controller_polished_ui_final.py", paths)
+        self.assertTrue(all(p.endswith(".py") and not p.startswith("tests/") for p in paths))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,38 @@
 [
   {
+    "id": "WO-OMEGA-EXE-001",
+    "date": "2026-12-16",
+    "title": "Windows executable candidate foundation",
+    "area": "distribution",
+    "summary": "Add Windows x64 folder-build, original UI and native runtime validation, frozen startup self-test, isolated user data paths, checksum-controlled remote build and explicit documentation. No executable built: original Designer UI and native runtime are absent.",
+    "files_changed": [
+      "paths.py",
+      "library/manager.py",
+      "player/controller.py",
+      "home_cinema.py",
+      "ui_loader.py",
+      "packaging/requirements-windows.txt",
+      "packaging/omega_entry.py",
+      "packaging/build_windows.py",
+      "packaging/fetch_runtime.py",
+      "tests/test_windows_packaging.py",
+      ".github/workflows/windows-candidate.yml",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "README.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "python -m compileall -q . (pass)",
+      "python -m unittest discover -s tests -p test_windows_packaging.py -v (11 pass)",
+      "python -m unittest discover -s tests -p test_tuning_contract.py -v (3 pass)",
+      "Six existing pytest-style parser/library functions run directly with temporary paths (5 pass; backup recovery health notes failure reproduced with original path/manager code)",
+      "python -m pytest -q (unavailable: pytest not installed on Linux runner)",
+      "python packaging/build_windows.py --check (expected fail-closed exit 2: original UI and native DLL directory missing)"
+    ],
+    "notes": "Surgical controller root/path changes only; no UI redesign, playback, scanner, repository-schema or GUI engine migration. Windows actual build, fully interactive startup and playback are not verified."
+  },
+  {
     "id": "2026-05-14-omega-home-tuning-contract-startup-fix",
     "date": "2026-05-14",
     "title": "Fix Home tuning contract startup crash",

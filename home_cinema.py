@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QMainWindow, QWidget
 
-from omega.paths import APP_ROOT
+from omega.paths import APP_ROOT, RESOURCE_ROOT
 
 
 def _pick_bg_image() -> Path | None:
@@ -21,6 +21,8 @@ def _pick_bg_image() -> Path | None:
         APP_ROOT / "assets" / "bg.jpg",
         APP_ROOT / "assets" / "bg.png",
     ]
+    if RESOURCE_ROOT != APP_ROOT:
+        candidates.extend(RESOURCE_ROOT / p.relative_to(APP_ROOT) for p in list(candidates))
     for p in candidates:
         if p.exists() and p.is_file():
             return p

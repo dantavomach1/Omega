@@ -89,6 +89,7 @@ except Exception:  # pragma: no cover - multimedia may be unavailable
 from omega.widgets.rail_shell import RailShell, SnapConfig
 from omega.library import LibraryManager, LibraryScanner, migrate_sources_txt_to_library_json
 from omega.theme import apply_omega_palette
+from omega.paths import APP_ROOT, RESOURCE_ROOT, FROZEN
 
 try:
     from omega.ui.qt_utils import dprint as _qt_dprint, safe_find, fmt_ms
@@ -1091,7 +1092,7 @@ class PlayerController(QObject):
         self._dprint = dprint  # type: ignore[attr-defined]
 
 
-        self._app_root = Path(__file__).resolve().parents[2]
+        self._app_root = APP_ROOT
         self._media_dir = self._app_root / "Media"
         self._shows_dir = self._media_dir / "Shows"
         self._cache_dir = self._media_dir / ".omega_cache"
@@ -1099,7 +1100,8 @@ class PlayerController(QObject):
         configure_artwork_variant_cache(self._cache_dir)
 
         try:
-            os.environ["PATH"] = str(self._app_root) + os.pathsep + os.environ.get("PATH", "")
+            if not FROZEN:
+                os.environ["PATH"] = str(self._app_root) + os.pathsep + os.environ.get("PATH", "")
         except Exception:
             pass
 
@@ -25803,6 +25805,8 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             candidates = [seed]
             if not seed.is_absolute():
                 candidates.append(self._app_root / seed)
+                if FROZEN:
+                    candidates.append(RESOURCE_ROOT / seed)
             for cand in candidates:
                 try:
                     probe = cand.resolve()

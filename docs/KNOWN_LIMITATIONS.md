@@ -21,3 +21,7 @@
 ## 4. Update Rules
 - Add a limitation when a pass discovers something incomplete or unverified.
 - Remove or move a limitation only when a later pass verifies it.
+
+## 5. Windows executable candidate
+- Original project-level ui/main_v2.ui and native libmpv runtime are absent from the repository. Windows frozen startup, full Home and playback remain unverified.
+- The pre-existing backup-recovery health notes test failed before and after the packaging changes in the Linux test environment. Keep this visible during full regression.

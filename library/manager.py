@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from omega.paths import APP_ROOT
+
 from .repository import LibraryBatchSummary, LibraryHealthReport, LibraryRepository
 
 
@@ -34,10 +36,7 @@ class LibraryPaths:
     """
     Centralized paths used by the library system.
 
-    We compute project_root by walking up from:
-        .../media-tv-brain/omega/library/manager.py
-    So:
-        manager.py -> library -> omega -> project_root
+    Uses the central source/frozen runtime root from omega.paths.
     """
     project_root: Path
     media_dir: Path
@@ -49,7 +48,7 @@ class LibraryPaths:
 
     @staticmethod
     def from_here() -> "LibraryPaths":
-        project_root = Path(__file__).resolve().parents[2]
+        project_root = APP_ROOT
         media_dir = project_root / "Media"
         return LibraryPaths(
             project_root=project_root,
