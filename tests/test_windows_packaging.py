@@ -8,6 +8,9 @@ import struct
 import sys
 import tempfile
 import unittest
+import hashlib
+import json
+import zipfile
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
@@ -15,6 +18,10 @@ sys.path.insert(0, str(REPO.parent))
 spec = importlib.util.spec_from_file_location("omega_build_test", REPO / "packaging" / "build_windows.py")
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
+collector_spec = importlib.util.spec_from_file_location("omega_ui_collector_test", REPO / "packaging" / "collect_original_ui.py")
+collector = importlib.util.module_from_spec(collector_spec)
+with patch.dict(sys.modules, {"build_windows": builder}):
+    collector_spec.loader.exec_module(collector)
 
 
 class WindowsPackagingTests(unittest.TestCase):
@@ -68,6 +75,34 @@ class WindowsPackagingTests(unittest.TestCase):
         image.write_bytes(b"synthetic image fixture")
         ui = self.fake_ui('<property name="pixmap"><pixmap>../assets/cover.png</pixmap></property>')
         self.assertEqual(builder.ui_inputs(ui), {Path("ui/main_v2.ui"): ui, Path("assets/cover.png"): image})
+
+    def test_ui_collector_exports_only_explicit_inputs_and_hashes(self):
+        assets = self.root / "assets"
+        assets.mkdir()
+        image = assets / "reference.png"
+        image.write_bytes(b"synthetic image bytes")
+        (assets / "unrelated.png").write_bytes(b"not requested")
+        (self.root / "library.json").write_text("private state must not be copied")
+        ui = self.fake_ui('<property name="pixmap"><pixmap>../assets/reference.png</pixmap></property>')
+        output = self.root / "ui-review.zip"
+        manifest = collector.collect(ui, output)
+        self.assertEqual({item["path"] for item in manifest["files"]}, {"ui/main_v2.ui", "assets/reference.png"})
+        with zipfile.ZipFile(output) as z:
+            self.assertEqual(set(z.namelist()), {"ui/main_v2.ui", "assets/reference.png", "ui-input-manifest.json"})
+            for item in json.loads(z.read("ui-input-manifest.json"))["files"]:
+                self.assertEqual(hashlib.sha256(z.read(item["path"])).hexdigest(), item["sha256"])
+        with self.assertRaisesRegex(ValueError, "new ZIP"):
+            collector.collect(ui, output)
+
+    def test_ui_collector_refuses_private_runtime_assets(self):
+        media = self.root / "Media"
+        media.mkdir()
+        (media / "cover.png").write_bytes(b"private library poster")
+        ui = self.fake_ui('<property name="pixmap"><pixmap>../Media/cover.png</pixmap></property>')
+        output = self.root / "must-not-exist.zip"
+        with self.assertRaisesRegex(ValueError, "Private/runtime"):
+            collector.collect(ui, output)
+        self.assertFalse(output.exists())
 
     def test_absolute_asset_reference_rejected(self):
         ui = self.fake_ui('<property name="pixmap"><pixmap>C:/private/picture.png</pixmap></property>')

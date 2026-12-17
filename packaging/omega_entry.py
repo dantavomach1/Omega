@@ -51,37 +51,63 @@ def verify_loaded_mpv() -> None:
         raise RuntimeError(f"Loaded libmpv differs from bundled runtime: {loaded}")
 
 
-def verify_media_decode(handle) -> None:
-    """Decode a generated, silent PCM WAV with null audio output; no user media."""
+def play_generated_media(handle, sample: Path, *, dimensions: tuple[int, int] | None = None) -> None:
+    """Prove the decoder opens the generated media and its clock advances."""
+    handle.pause = True
+    handle.play(str(sample))
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        duration = handle.duration
+        actual_path = handle.path
+        correct_file = bool(actual_path) and Path(actual_path).resolve() == sample.resolve()
+        correct_duration = isinstance(duration, (float, int)) and abs(duration - 2.0) < 0.25
+        correct_video = True
+        if dimensions is not None:
+            params = handle.video_params
+            correct_video = isinstance(params, dict) and (params.get("w"), params.get("h")) == dimensions
+        if correct_file and correct_duration and correct_video:
+            break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError(f"Generated {sample.suffix} did not report expected media properties")
+    handle.pause = False
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        position = handle.time_pos
+        if isinstance(position, (float, int)) and position >= 0.10:
+            handle.command("stop")
+            close_deadline = time.monotonic() + 5
+            while time.monotonic() < close_deadline:
+                if handle.idle_active:
+                    return
+                time.sleep(0.05)
+            raise RuntimeError(f"Generated {sample.suffix} did not stop cleanly")
+        time.sleep(0.05)
+    raise RuntimeError(f"Generated {sample.suffix} playback clock did not advance")
+
+
+def verify_media_decode(handle, checks: list[str]) -> None:
+    """Decode generated PCM and YUV4MPEG2 fixtures through null outputs."""
     with tempfile.TemporaryDirectory(prefix="omega-decode-") as directory:
         sample = Path(directory) / "test-silence.wav"
         with wave.open(str(sample), "wb") as audio:
             audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
             audio.writeframes(struct.pack("<h", 0) * 16000)
-        handle.pause = True
-        handle.play(str(sample))
-        deadline = time.monotonic() + 12
-        while time.monotonic() < deadline:
-            duration = handle.duration
-            if isinstance(duration, (float, int)) and abs(duration - 2.0) < 0.2:
-                break
-            time.sleep(0.05)
-        else:
-            raise RuntimeError("Generated audio was not decoded with expected duration")
-        handle.pause = False
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            position = handle.time_pos
-            if isinstance(position, (float, int)) and position >= 0.10:
-                handle.command("stop")
-                close_deadline = time.monotonic() + 5
-                while time.monotonic() < close_deadline:
-                    if handle.idle_active:
-                        return
-                    time.sleep(0.05)
-                raise RuntimeError("Generated audio did not stop cleanly")
-            time.sleep(0.05)
-        raise RuntimeError("Generated audio playback clock did not advance")
+        play_generated_media(handle, sample)
+        checks.append("synthetic_pcm_decode_clock")
+
+        # Generate two seconds of small 4:2:0 YUV frames without FFmpeg,
+        # copyrighted media, files from the owner's library or network access.
+        video = Path(directory) / "test-pattern.y4m"
+        width, height = 64, 48
+        with video.open("wb") as stream:
+            stream.write(b"YUV4MPEG2 W64 H48 F12:1 Ip A1:1 C420jpeg\n")
+            for frame in range(24):
+                stream.write(b"FRAME\n")
+                stream.write(bytes([32 + frame * 8]) * (width * height))
+                stream.write(bytes([128]) * (width * height // 2))
+        play_generated_media(handle, video, dimensions=(width, height))
+        checks.append("synthetic_yuv_video_decode_clock")
 
 
 def self_test(report: Path) -> int:
@@ -109,10 +135,9 @@ def self_test(report: Path) -> int:
         try:
             verify_loaded_mpv()
             result["checks"].append("native_mpv_initialization")
-            verify_media_decode(handle)
+            verify_media_decode(handle, result["checks"])
         finally:
             handle.terminate()
-        result["checks"].append("synthetic_pcm_decode_clock")
         win.close()
         app.quit()
         result["passed"] = True

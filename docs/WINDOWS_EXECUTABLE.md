@@ -65,17 +65,17 @@ The builder records exact input hashes and resolved package versions,
 validates the executable architecture, and launches `Omega.exe --self-test
 REPORT_JSON` in an isolated per-user directory. It checks frozen path isolation,
 Qt loading of the original UI and required widgets, controller imports, and
-native libmpv initialization with null audio/video output. It does **not**
+native libmpv initialization and generated-media decoding with null audio/video output. It does **not**
 instantiate the full controller, scan the owner's library, verify GPU/audio
 playback, or validate Home/profile/shuffle behavior. Manual Windows acceptance
 remains necessary, especially actual playback and existing-library migration.
 
 ## Independent regression issue
 
-The existing backup-recovery health notes test fails on both the original
-snapshot and this change in the Linux test environment. The packaging track
-does not alter backup semantics to make it pass. Full regression is reported
-separately from packaging checks; this is not a production-qualified release.
+The original snapshot had a deterministic backup-recovery health-notes failure.
+WO-OMEGA-EXE-002 corrected the double initial load and backup uniqueness.
+The Windows source regression subsequently passed 23/23. Full regression is
+reported separately from actual interactive qualification.
 
 ## Frozen pipeline probe — WO-OMEGA-EXE-002
 
@@ -97,3 +97,25 @@ loaded repository, which erased the recovery notice. The fix preserves the
 initial recovery state, makes rapid save backups unique and prevents backing
 up a known corrupt primary over valid backups. This is a data-safety change,
 not a library schema or UI migration. All tests use synthetic temporary state.
+
+### Owner UI recovery / extended media smoke
+
+The first genuine Windows probe and full regression completed successfully:
+https://github.com/dantavomach1/Omega/actions/runs/49968668852 .
+A follow-up expands the generated-media smoke to YUV4MPEG2 video frames.
+This checks video dimensions and the playback clock but is not GPU/display
+qualification or testing a real movie.
+
+To prepare the missing original UI from a trusted local source tree, use
+the recovery utility with its **exact** Designer file path:
+
+```text
+python packaging/collect_original_ui.py --ui "C:\path\to\ui\main_v2.ui" --output "C:\path\to\Omega-original-ui-review.zip"
+```
+
+The output ZIP is for owner review, not publication; it includes only the
+original UI and supported explicit local image references with SHA-256
+manifest. It rejects fixture XML, unresolved QRC/absolute references and
+private/runtime locations. It never recursively collects a project, reads
+library state, or uploads files. Review even explicitly referenced images
+and Designer properties for sensitive content before sharing.
