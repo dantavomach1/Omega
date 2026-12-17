@@ -31,8 +31,33 @@ FIXTURE_UI = """<?xml version="1.0" encoding="UTF-8"?>
     <item><widget class="QPushButton" name="navSearchBtn"/></item>
     <item><widget class="QPushButton" name="navPlayerBtn"/></item>
     <item><widget class="QStackedWidget" name="pages">
-     <widget class="QWidget" name="homePage"/>
-     <widget class="QWidget" name="playerPage"/>
+     <widget class="QWidget" name="homePage">
+      <layout class="QVBoxLayout" name="probeHomeLayout">
+       <item><widget class="QScrollArea" name="homeScrollArea">
+        <property name="widgetResizable"><bool>true</bool></property>
+        <widget class="QWidget" name="homeScrollContents">
+         <layout class="QVBoxLayout" name="probeHomeScrollLayout">
+          <item><widget class="QWidget" name="homeContent"/></item>
+         </layout>
+        </widget>
+       </widget></item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="playerPage">
+      <layout class="QVBoxLayout" name="probePlayerLayout">
+       <item><widget class="QFrame" name="videoFrame">
+        <layout class="QVBoxLayout" name="probeVideoLayout">
+         <item><widget class="QWidget" name="videoHost"/></item>
+        </layout>
+       </widget></item>
+       <item><widget class="QWidget" name="playerControlsBar">
+        <layout class="QHBoxLayout" name="probeControlsLayout">
+         <item><widget class="QPushButton" name="playerPlayPauseBtn"/></item>
+         <item><widget class="QPushButton" name="playerStopBtn"/></item>
+        </layout>
+       </widget></item>
+      </layout>
+     </widget>
      <widget class="QWidget" name="searchPage"/>
     </widget></item>
    </layout>

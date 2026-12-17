@@ -1,5 +1,25 @@
 [
   {
+    "id": "WO-OMEGA-EXE-003",
+    "date": "2026-12-16",
+    "title": "Frozen controller startup qualification gate",
+    "area": "distribution",
+    "summary": "Require a separate isolated frozen invocation that constructs the real controller, initializes its native backend, selects the default profile, waits for empty Home catalog readiness and navigates Player/Home. Expand only the non-distributable test fixture's widget contract.",
+    "files_changed": [
+      "packaging/omega_entry.py",
+      "packaging/build_windows.py",
+      "packaging/windows_packaging_probe.py",
+      "tests/test_windows_packaging.py",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Linux compileall passed; 17 packaging and 3 tuning tests passed; Windows frozen startup probe pending at commit"
+    ],
+    "notes": "No original application controller, UI, library or playback behavior changed. Candidate remains blocked until original UI and reviewed runtime are supplied. Test-only per-user paths and optional TMDB token are isolated before importing Omega."
+  },
+  {
     "id": "WO-OMEGA-EXE-002-R1",
     "date": "2026-12-16",
     "title": "Generated video decoding and original-UI recovery helper",

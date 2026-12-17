@@ -23,5 +23,7 @@
 - Remove or move a limitation only when a later pass verifies it.
 
 ## 5. Windows executable candidate
-- Original project-level ui/main_v2.ui and native libmpv runtime are absent from the repository. Windows frozen startup, full Home and playback remain unverified.
+- Original project-level ui/main_v2.ui and native libmpv runtime are absent from the repository. An isolated Windows frozen fixture has verified Qt loading and synthetic audio/video decode; genuine UI startup, full Home and playback remain unverified.
 - WO-OMEGA-EXE-002 narrowly fixes the previously failing backup-recovery health notes and rapid-save backup integrity; Windows source regression passed 23/23. Full interactive Home/player qualification still requires the original Designer UI and actual owner runtime.
+
+- WO-OMEGA-EXE-003 adds isolated controller startup/empty Home/Player navigation checks to the packaging gate. Synthetic fixture results are not evidence of genuine UI fidelity, GPU playback, or owner-library behavior.

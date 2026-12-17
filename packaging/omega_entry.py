@@ -13,7 +13,6 @@ import time
 import wave
 import struct
 
-from omega.paths import APP_ROOT, FROZEN, NATIVE_DIR, RESOURCE_ROOT, UI_PATH, ensure_mpv_dll_on_path
 
 REQUIRED_WIDGETS = {
     "pages": "QStackedWidget",
@@ -29,6 +28,7 @@ REQUIRED_WIDGETS = {
 def verify_loaded_mpv() -> None:
     """Verify the loaded native module comes from the bundled runtime, not ambient PATH."""
     from ctypes import wintypes
+    from omega.paths import NATIVE_DIR
     names = {"mpv-1.dll", "mpv-2.dll", "libmpv-1.dll", "libmpv-2.dll", "mpv.dll", "libmpv.dll"}
     expected = [p.resolve() for p in NATIVE_DIR.iterdir() if p.name.lower() in names]
     if len(expected) != 1:
@@ -112,6 +112,8 @@ def verify_media_decode(handle, checks: list[str]) -> None:
 
 def self_test(report: Path) -> int:
     """Check bundled Qt/UI, controller import and synthetic media decode."""
+    from omega.paths import APP_ROOT, FROZEN, RESOURCE_ROOT, UI_PATH, ensure_mpv_dll_on_path
+
     result = {"passed": False, "frozen": FROZEN, "fixture": (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file(), "checks": []}
     try:
         ensure_mpv_dll_on_path()
@@ -148,19 +150,161 @@ def self_test(report: Path) -> int:
     return 0 if result["passed"] else 1
 
 
+def wait_for(app, condition, description: str, errors: list[str], timeout: float = 20.0) -> None:
+    """Pump real Qt events until the observed condition holds, never wait indefinitely."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if errors:
+            raise RuntimeError(errors[0])
+        if condition():
+            return
+        time.sleep(0.025)
+    raise RuntimeError(f"Timed out: {description}")
+
+
+def startup_test(report: Path, isolated_root: Path) -> int:
+    """Instantiate the real controller using disposable state and exercise startup."""
+    from omega.paths import APP_ROOT, FROZEN, RESOURCE_ROOT, ensure_mpv_dll_on_path
+
+    result = {"passed": False, "frozen": FROZEN,
+              "fixture": (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file(), "checks": []}
+    errors = []
+    previous_hook = sys.excepthook
+    app = win = controller = None
+    started = time.monotonic()
+
+    def capture_error(kind, value, tb):
+        errors.append("".join(traceback.format_exception(kind, value, tb)))
+
+    def checkpoint(name):
+        result["checks"].append(name)
+        report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+    report.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if not FROZEN or APP_ROOT != isolated_root / "Omega" or APP_ROOT.exists():
+            raise RuntimeError("Startup test requires a fresh, isolated frozen data root")
+        checkpoint("fresh_isolated_data_root")
+        sys.excepthook = capture_error
+        ensure_mpv_dll_on_path()
+        from PySide6 import QtCore, QtWidgets
+        from omega.theme import apply_dark_palette
+        from omega.ui_loader import load_main_window
+        from omega.player.controller import PlayerController
+
+        app = QtWidgets.QApplication([])
+        apply_dark_palette(app)
+        win = load_main_window()
+        controller = PlayerController(win)
+        win.show()
+        wait_for(app, lambda: win.isVisible(), "main window show", errors)
+        if controller._mpv is None or controller._mpv.player is None:
+            raise RuntimeError("Real controller did not initialize its MPV backend")
+        verify_loaded_mpv()
+        checkpoint("real_controller_and_native_backend_initialized")
+
+        gate = controller._viewer_profile_gate
+        wait_for(app, lambda: gate is not None and gate.isVisible() and
+                 controller._viewer_startup_gate_active, "profile chooser visible", errors)
+        profiles = controller._viewer_profile_store.profiles()
+        if len(profiles) != 1:
+            raise RuntimeError("Fresh startup did not create exactly one default profile")
+        button = gate.findChild(QtWidgets.QPushButton, "viewerProfileCardButton")
+        if button is None or not button.isVisible() or not button.isEnabled():
+            raise RuntimeError("Default profile selection button unavailable")
+        button.click()
+        checkpoint("default_profile_chooser_clicked")
+
+        wait_for(app, lambda: not controller._viewer_startup_gate_active and
+                 not gate.isVisible() and controller.pages.currentWidget() is controller.homePage and
+                 controller.homeContent is not None and controller._home_layout is not None and
+                 not controller._home_catalog_refresh_inflight and
+                 not controller._home_catalog_needs_refresh and
+                 controller._home_catalog_pending_result is None,
+                 "profile gate released and empty Home catalog settled", errors)
+        if controller._home_catalog_last_error:
+            raise RuntimeError(f"Home catalog error: {controller._home_catalog_last_error}")
+        if not controller.homeContent.isVisible():
+            raise RuntimeError("Home content is not visible after profile selection")
+        if (controller._viewer_profile_store.active_profile_id() != profiles[0]["id"] or
+                not controller._viewer_profile_file.is_file() or
+                not controller._viewer_profile_file.is_relative_to(APP_ROOT)):
+            raise RuntimeError("Default profile state was not persisted inside the test root")
+        checkpoint("profile_selected_home_catalog_settled")
+
+        for button, page, name in (
+            (controller.navSearchBtn, controller.playerPage, "navigate_to_player"),
+            (controller.navHomeBtn, controller.homePage, "navigate_back_home"),
+        ):
+            button.click()
+            wait_for(app, lambda: controller.pages.currentWidget() is page and page.isVisible(),
+                     name, errors)
+            checkpoint(name)
+        if errors:
+            raise RuntimeError(errors[0])
+        result["passed"] = True
+    except Exception:
+        result["error"] = traceback.format_exc()
+    finally:
+        try:
+            if controller is not None:
+                for timer in controller.findChildren(QtCore.QTimer):
+                    timer.stop()
+                controller._home_catalog_cancel_active_refresh(defer_current=False)
+                if not controller._library_ingest_pool.waitForDone(5000):
+                    raise RuntimeError("Library worker did not stop")
+                controller._player_remove_backend_observers()
+                if controller._mpv is not None:
+                    controller._mpv.player.terminate()
+            if win is not None:
+                win.close()
+            if app is not None:
+                app.quit()
+        except Exception:
+            result["passed"] = False
+            result["shutdown_error"] = traceback.format_exc()
+        if errors:
+            result["passed"] = False
+            result["callback_errors"] = errors
+        sys.excepthook = previous_hook
+        result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        report.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return 0 if result["passed"] else 1
+
+
+def configure_test_environment(root: Path) -> None:
+    """Before importing any Omega code, redirect test-only data and remove credentials."""
+    if "omega.paths" in sys.modules:
+        raise RuntimeError("Omega paths were already initialized before test isolation")
+    for variable in ("LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME"):
+        os.environ[variable] = str(root)
+    os.environ.pop("TMDB_READ_TOKEN", None)
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
 def run() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--self-test", type=Path, metavar="REPORT_JSON")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--self-test", type=Path, metavar="REPORT_JSON")
+    modes.add_argument("--startup-test", type=Path, metavar="REPORT_JSON")
     args = parser.parse_args()
-    if args.self_test:
+    if args.self_test or args.startup_test:
+        if not getattr(sys, "frozen", False):
+            return 65
         # Windowed PyInstaller programs do not normally have stdout/stderr.
         with open(os.devnull, "w", encoding="utf-8") as sink:
             if sys.stdout is None:
                 sys.stdout = sink
             if sys.stderr is None:
                 sys.stderr = sink
-            return self_test(args.self_test)
+            with tempfile.TemporaryDirectory(prefix="omega-test-", ignore_cleanup_errors=True) as directory:
+                isolated_root = Path(directory).resolve()
+                configure_test_environment(isolated_root)
+                if args.self_test:
+                    return self_test(args.self_test.resolve())
+                return startup_test(args.startup_test.resolve(), isolated_root)
 
+    from omega.paths import APP_ROOT, RESOURCE_ROOT, ensure_mpv_dll_on_path
     if (RESOURCE_ROOT / "PACKAGING_PROBE_ONLY").is_file():
         return 64
 

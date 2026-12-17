@@ -212,11 +212,22 @@ def build(ui: Path, native: Path, output: Path, *, fixture: bool = False) -> Non
         if smoke.returncode or not result.get("passed") or not result.get("frozen") or result.get("fixture") != fixture:
             raise BuildError(f"Frozen runtime check failed: {result.get('error', result)}")
         shutil.copy2(report, bundle / "self-test.json")
+        startup_report = root / "startup-test.json"
+        startup = subprocess.run([str(exe), "--startup-test", str(startup_report)], cwd=root,
+                                 env=env, check=False, timeout=120)
+        if not startup_report.is_file():
+            raise BuildError(f"Frozen controller startup produced no report (exit {startup.returncode})")
+        startup_result = json.loads(startup_report.read_text(encoding="utf-8"))
+        if (startup.returncode or not startup_result.get("passed") or
+                not startup_result.get("frozen") or startup_result.get("fixture") != fixture):
+            raise BuildError(f"Frozen controller startup failed: {startup_result}")
+        shutil.copy2(startup_report, bundle / "startup-test.json")
         manifest = {
             "status": "probe_frozen_smoke_passed" if fixture else "candidate_frozen_smoke_passed",
             "fixture": fixture,
-            "qualification": "Synthetic UI only; not Omega app qualification" if fixture else "Original UI contract, imports and synthetic media decode; not full interactive playback",
+            "qualification": "Synthetic UI only; not Omega app qualification" if fixture else "Original UI startup, profile selection, Home navigation and synthetic media decode; not full interactive playback",
             "runtime_checks": result,
+            "startup_checks": startup_result,
             "python": sys.version.split()[0], "dependencies": dependencies,
             "inputs": {
                 **{f"source/{p.relative_to(REPO).as_posix()}": sha256(p) for p in sources},

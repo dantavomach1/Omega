@@ -11,7 +11,7 @@ import unittest
 import hashlib
 import json
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO.parent))
@@ -159,6 +159,27 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertEqual(paths["UI_PATH"], resources / "ui" / "main_v2.ui")
         self.assertEqual(paths["NATIVE_DIR"], resources / "native")
         self.assertFalse(paths["MEDIA_DIR"].is_relative_to(resources))
+
+    def test_entry_test_mode_does_not_import_omega_paths_before_isolation(self):
+        with patch.dict(sys.modules), patch.dict(os.environ, {"TMDB_READ_TOKEN": "synthetic-token"}):
+            sys.modules.pop("omega.paths", None)
+            entry = runpy.run_path(str(REPO / "packaging" / "omega_entry.py"))
+            self.assertNotIn("omega.paths", sys.modules)
+            entry["configure_test_environment"](self.root)
+            for variable in ("LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME"):
+                self.assertEqual(os.environ[variable], str(self.root))
+            self.assertNotIn("TMDB_READ_TOKEN", os.environ)
+            self.assertEqual(os.environ["QT_QPA_PLATFORM"], "offscreen")
+
+    def test_startup_wait_reports_timeout_and_callback_error(self):
+        entry = runpy.run_path(str(REPO / "packaging" / "omega_entry.py"))
+        app = Mock()
+        entry["wait_for"](app, lambda: True, "observed", [])
+        app.processEvents.assert_called_once()
+        with self.assertRaisesRegex(RuntimeError, "Timed out: pending"):
+            entry["wait_for"](app, lambda: False, "pending", [], timeout=0)
+        with self.assertRaisesRegex(RuntimeError, "synthetic callback error"):
+            entry["wait_for"](app, lambda: True, "observed", ["synthetic callback error"])
 
     def test_source_runtime_root_unchanged(self):
         from omega.paths import APP_ROOT

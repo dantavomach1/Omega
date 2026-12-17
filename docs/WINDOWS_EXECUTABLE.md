@@ -1,6 +1,6 @@
 # Omega Windows executable — candidate track
 
-Status: packaging implementation; **no executable has been built yet**.
+Status: frozen synthetic probe verified; **no genuine Omega candidate executable has been built yet**.
 This source snapshot lacks the original Designer UI and native playback runtime.
 
 ## Required inputs
@@ -48,7 +48,7 @@ runtime ZIP URL and exact SHA-256. The ZIP must be flat and contain only
 the required DLLs, optional FFmpeg executable, original license/notice files.
 Do not put credentials in the URL or private assets into a public repo or
 artifact; the workflow requires explicit authorization before artifact creation.
-No third-party runtime is downloaded implicitly; public redistribution rights
+The separate fixture-only probe downloads a pinned third-party runtime for tests; candidate builds require explicit owner-reviewed inputs. Public redistribution rights
 and required source/notice obligations must be resolved before distribution.
 
 ## Runtime storage and checks
@@ -66,9 +66,14 @@ validates the executable architecture, and launches `Omega.exe --self-test
 REPORT_JSON` in an isolated per-user directory. It checks frozen path isolation,
 Qt loading of the original UI and required widgets, controller imports, and
 native libmpv initialization and generated-media decoding with null audio/video output. It does **not**
-instantiate the full controller, scan the owner's library, verify GPU/audio
-playback, or validate Home/profile/shuffle behavior. Manual Windows acceptance
-remains necessary, especially actual playback and existing-library migration.
+instantiate the full controller. A second required executable invocation,
+`--startup-test REPORT_JSON`, now checks actual controller construction and native
+backend initialization, default profile button selection, settled empty Home,
+and navigation to Player and back. Both modes redirect per-user paths to new
+temporary storage before importing Omega paths, remove the optional TMDB token,
+and run offscreen. The builder rejects a failed or missing startup report.
+Neither mode scans the owner's library or qualifies GPU/audio playback, visuals,
+shuffle, or existing-library migration. Manual Windows acceptance remains necessary.
 
 ## Independent regression issue
 
@@ -119,3 +124,13 @@ manifest. It rejects fixture XML, unresolved QRC/absolute references and
 private/runtime locations. It never recursively collects a project, reads
 library state, or uploads files. Review even explicitly referenced images
 and Designer properties for sensitive content before sharing.
+
+### WO-OMEGA-EXE-003 — controller startup qualification
+
+The synthetic Designer fixture has only the additional Home scroll and Player
+video host widgets needed to exercise existing controller code. No original UI
+is reconstructed or replaced. The probe must remain non-distributable and the
+candidate must pass the same two checks with the genuine UI. Startup test
+records each completed checkpoint, timeout or callback error; the outer build
+process limits execution to 120 seconds. The new test and its Windows CI result
+are separate from the earlier native decode tests.
