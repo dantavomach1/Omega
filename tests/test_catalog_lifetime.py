@@ -34,6 +34,21 @@ class CatalogLifetimeTests(unittest.TestCase):
         self.build = service.start().return_value.build
         self.addCleanup(service.stop)
 
+    def test_empty_catalog_settles_until_refresh_requested(self):
+        from unittest.mock import Mock
+        from omega.player.controller import PlayerController
+        owner = Mock(_home_catalog_items=[], _home_catalog_refresh_inflight=False,
+                     _home_catalog_needs_refresh=False)
+        build = PlayerController._home_catalog_build_and_index
+        self.assertEqual(build(owner), [])
+        owner._home_catalog_start_async_refresh.assert_not_called()
+        owner._home_catalog_needs_refresh = True
+        self.assertEqual(build(owner), [])
+        owner._home_catalog_start_async_refresh.assert_called_once_with("startup", allow_network=False)
+        owner._home_catalog_refresh_inflight = True
+        build(owner)
+        owner._home_catalog_start_async_refresh.assert_called_once()
+
     def test_ordinary_cancellation_still_emits(self):
         from omega.library.home_catalog import CatalogBuildCancelled
         self.task.cancel_event.set()

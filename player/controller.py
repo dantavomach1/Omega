@@ -13319,8 +13319,8 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
                 self._home_catalog_start_async_refresh("stale-items", allow_network=False)
             return list(self._home_catalog_items)
 
-        # No in-memory items yet: start async load and return quickly so UI stays responsive.
-        if not self._home_catalog_refresh_inflight:
+        # Empty is a completed result. Wait for startup or a new refresh request.
+        if self._home_catalog_needs_refresh and not self._home_catalog_refresh_inflight:
             self._home_catalog_start_async_refresh("startup", allow_network=False)
         return []
 
