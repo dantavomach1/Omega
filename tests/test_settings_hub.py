@@ -125,6 +125,15 @@ class SettingsTests(unittest.TestCase):
                 self.assertFalse(view.grab().isNull())
         self.assertEqual(self.b.columns, 5)
 
+    def test_wide_shell_is_centered_and_expands(self):
+        shell = self.hub.sidebar.parentWidget()
+        for width in (1200, 1920, 2560, 880):
+            self.hub.resize(width, 820)
+            self.app.processEvents()
+            self.assertEqual(shell.width(), min(width, 1550))
+            self.assertLessEqual(abs(shell.x() * 2 + shell.width() - width), 1)
+            self.assertGreaterEqual(self.hub.stack.width(), shell.width() - 254)
+
     def test_preferences_and_skip_have_one_writer(self):
         self.hub.preferences["show_saved_mixes"].click()
         self.host._home_state_save.assert_called_once_with(force=True)

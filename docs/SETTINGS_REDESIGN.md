@@ -40,3 +40,17 @@ For the original Windows interface repeat the following on a fresh disposable ch
 3. Check the visible outer navigation highlight on Home, Player and Settings, including after changing themes. Check the compact picker at 100% and 150% scaling.
 4. Request a 760-pixel window. Record the actual logical width and the window's minimumWidth and minimumSizeHint. If it clamps, identify which widget or layout imposes the minimum. Do not force a smaller minimum over the original UI.
 5. Close normally and separately repeat rapid teardown. Record any Python traceback or Qt warning with its triggering sequence. Keep local paths and screenshots private.
+
+## Window sizing and shutdown follow-up
+
+The Windows review of `1046e1b` confirmed independent profiles and correct rail highlights. It also identified a minimum window width of 933 logical pixels, including 757 pixels from the hidden Player controls. The original packaging test window only provided Play and Stop. The profile test now supplies the remaining controls without modifying the packaging fixture or requiring local UI files.
+
+The windowed controls reserve 516 logical pixels for the narrow layout plus the existing page margins. The layout uses four rows below 920 pixels of **bar** width, two rows below 2048 and one row above that threshold or at it. This allows room for both chapter buttons and both marker actions. Fullscreen controls are managed separately. Settings now centers the sidebar and content together and uses up to 1550 pixels across.
+
+On application quit or window destruction, the controller signals cancellation to the catalog worker and ignores late results. A normal hide or minimize must remain reversible. An ordinary cancelled refresh still reports completion. The integration test checks internal event filter errors, since they can otherwise be caught without affecting the exit status.
+
+For the next Windows review use the isolated setup above with the original UI and the reviewed local runtime.
+
+1. At 100% and 150% Qt scaling, resize Settings from maximized to 760 logical pixels, switch to Player and back, then repeat with Player visible during resize. Record actual dimensions, control bounds, overlap and scroll ranges after settling. Check the rail, compact picker, theme preview and balanced margins when maximized.
+2. Verify that minimizing and restoring still allows navigation and refresh. Check normal exit and rapid deletion separately, including during a disposable local catalog refresh. Enable `OMEGA_DEBUG=1` for the test process. Check output for `[EVT][ERR]`, tracebacks and deleted Qt objects even with a zero exit code. Do not pre-stop timers or drain the thread pool before testing exit.
+3. Use only disposable data. Never commit review evidence or local assets. If any error remains, record the first full traceback, affected widget and sequence. To roll back this pass, close the test and use the separate `1046e1b` checkout.

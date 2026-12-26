@@ -22,7 +22,8 @@ from typing import Any, Callable, Dict, Optional, List, Tuple, Type, Iterator, S
 from collections import defaultdict, deque
 from difflib import SequenceMatcher
 
-from PySide6.QtCore import QObject, Qt, QRect, QRectF, QTimer, QEvent, QPoint, QUrl, QSize, QByteArray, Signal, QEasingCurve, QPropertyAnimation, QThreadPool
+from shiboken6 import isValid as qt_is_valid
+from PySide6.QtCore import QObject, Slot, Qt, QRect, QRectF, QTimer, QEvent, QPoint, QUrl, QSize, QByteArray, Signal, QEasingCurve, QPropertyAnimation, QThreadPool
 from PySide6.QtGui import QFont, QCursor, QWheelEvent, QAction, QColor, QPixmap, QPainter, QPainterPath, QPen, QLinearGradient, QRegion, QFontMetrics, QKeySequence, QShortcut, QFontDatabase
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -1080,6 +1081,9 @@ class PlayerController(QObject):
         init_t0 = float(time.time())
 
         self.win = win
+        self._shutdown = threading.Event()
+        win.destroyed.connect(self._begin_shutdown)
+        QApplication.instance().aboutToQuit.connect(self._begin_shutdown)
         try:
             self.win.setWindowTitle(OMEGA_WINDOW_TITLE)
         except Exception:
@@ -2052,11 +2056,11 @@ class PlayerController(QObject):
         if bool(getattr(self, "_home_catalog_result_poll_pending", False)):
             return
         self._home_catalog_result_poll_pending = True
-        QTimer.singleShot(0, self._home_flush_catalog_result_poll)
+        QTimer.singleShot(0, self, self._home_flush_catalog_result_poll)
 
     def _home_flush_catalog_result_poll(self) -> None:
         self._home_catalog_result_poll_pending = False
-        if self._player_should_reduce_background_work():
+        if self._shutdown.is_set() or self._player_should_reduce_background_work():
             return
         self._home_catalog_poll_async_result()
 
@@ -3420,7 +3424,21 @@ class PlayerController(QObject):
     # - Wheel: routes wheel to horizontal rails ONLY when cursor is over a RailShell
     #          otherwise lets the Home QScrollArea do NORMAL vertical scrolling
     # ============================================================
+    @Slot()
+    def _begin_shutdown(self) -> None:
+        # Window destruction can precede controller destruction. Only touch
+        # Python state here, since Qt may already have released child widgets.
+        self._shutdown.set()
+        cancel = getattr(self, "_home_catalog_cancel_event", None)
+        if cancel is not None:
+            cancel.set()
+        self._home_catalog_pending_result = None
+
     def eventFilter(self, obj, event):
+        # Destruction events still reach filters on sibling widgets. The
+        # main window wrapper can become invalid before destroyed is emitted.
+        if self._shutdown.is_set() or not qt_is_valid(self.win) or not qt_is_valid(obj):
+            return False
         try:
             # ------------------------------------------------------------
             # MAIN WINDOW RESIZE ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ re-pin homeScrollArea immediately
@@ -4533,8 +4551,11 @@ class PlayerController(QObject):
 
     def _player_controls_layout_mode(self) -> str:
         available_w = max(0, int(self._player_controls_available_width()))
-        stack_threshold_px = 1760
-        return "stacked" if 0 < available_w < stack_threshold_px else "inline"
+        # Budget for both chapter controls and both skip actions, even when
+        # currently hidden. Their appearance must never widen the window.
+        if available_w < 920:
+            return "compact"
+        return "stacked" if available_w < 2048 else "inline"
 
     def _player_apply_elite_layout(self) -> None:
         if self.playerPage is None:
@@ -4583,11 +4604,15 @@ class PlayerController(QObject):
             except Exception:
                 pass
             controls_mode = self._player_controls_layout_mode()
-            controls_bar_height = int(CONTROLS_BAR_HEIGHT + (32 if controls_mode == "stacked" else 0))
-            self.playerControlsBar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            rows = {"inline": 1, "stacked": 2, "compact": 4}[controls_mode]
+            controls_bar_height = CONTROLS_BAR_HEIGHT + 32 * (rows - 1)
+            # QStackedWidget includes hidden pages in its minimum size. Use
+            # the compact row budget instead of the current layout's hint,
+            # so a wide Player can shrink again before the resize debounce.
+            self.playerControlsBar.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.playerControlsBar.setMinimumHeight(controls_bar_height)
             self.playerControlsBar.setMaximumHeight(int(controls_bar_height + 8))
-            self.playerControlsBar.setMinimumWidth(0)
+            self.playerControlsBar.setMinimumWidth(516)
             self.playerControlsBar.setMaximumWidth(16777215)
 
         if self.videoFrame is not None and page_lay.indexOf(self.videoFrame) < 0:
@@ -4688,7 +4713,31 @@ class PlayerController(QObject):
         host_lay.setContentsMargins(8, 5, 8, 5)
         host_lay.setSpacing(5)
 
-        if mode == "inline":
+        if mode == "compact":
+            transport, timeline, tracks, volume = (QHBoxLayout() for _ in range(4))
+            for row in (transport, timeline, tracks, volume):
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(5)
+                host_lay.addLayout(row)
+
+            for btn in (self.playerPrevBtn, self.playerBackBtn, self.playerPlayPauseBtn,
+                        self.playerFwdBtn, self.playerNextBtn):
+                add_widget(transport, btn)
+            add_widget(transport, self.playerTimeLabel)
+            for btn in (self._player_prev_chapter_btn, self._player_next_chapter_btn,
+                        self._player_skip_intro_btn, self._player_skip_outro_btn):
+                add_widget(timeline, btn)
+            add_widget(timeline, self.playerSeekSlider, 1)
+            add_widget(tracks, self.playerAudioBox, 1)
+            add_widget(tracks, self.playerSubtitlesBox, 1)
+            add_widget(tracks, self._player_subtitle_settings_btn)
+            add_widget(volume, self.playerVolumeLabel)
+            if self.playerVolumeSlider is not None:
+                self.playerVolumeSlider.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                volume.addWidget(self.playerVolumeSlider, 1)
+            for btn in (self.playerMuteBtn, self.playerStopBtn, self.playerCloseBtn, self.playerFullscreenBtn):
+                add_widget(volume, btn)
+        elif mode == "inline":
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(5)
@@ -5468,7 +5517,7 @@ class PlayerController(QObject):
         else:
             apply_controls_shadow(self.playerControlsBar, palette=cfg)
 
-        compact_mode = self._player_controls_layout_mode() == "stacked"
+        compact_mode = self._player_controls_layout_mode() != "inline"
         skip_intro_text = "Intro" if compact_mode else "Skip Intro"
         skip_outro_text = "Outro" if compact_mode else "Skip Outro"
         skip_min_w = 72 if compact_mode else int(self.T.player.skip_button_min_w_px)
@@ -12988,6 +13037,8 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         allow_network: bool = True,
         max_network_lookups: int = 24,
     ) -> None:
+        if self._shutdown.is_set():
+            return
         if self._player_should_reduce_background_work():
             self._home_catalog_merge_deferred_refresh(
                 str(reason),
@@ -13054,12 +13105,9 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             loose_episode_roots=tuple([self._shows_dir, *sources]),
             worker_count=worker_count,
         )
-        task = CatalogRefreshTask(request, cancel_event)
+        task = CatalogRefreshTask(request, cancel_event, shutdown=self._shutdown)
         self._home_catalog_active_task = task
-        try:
-            task.signals.finished.connect(self._home_catalog_worker_finished)
-        except Exception:
-            pass
+        task.signals.finished.connect(self._home_catalog_worker_finished, Qt.QueuedConnection)
         try:
             self._library.record_ingestion_start(
                 batch_id=batch_id,
@@ -13093,7 +13141,10 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             self._player_maybe_run_deferred_catalog_refresh()
             return
 
+    @Slot(dict)
     def _home_catalog_worker_finished(self, payload: Dict[str, Any]) -> None:
+        if self._shutdown.is_set():
+            return
         refresh_id = int(payload.get("refresh_id") or 0)
         active_id = int(getattr(self, "_home_catalog_active_refresh_id", 0) or 0)
         if refresh_id and refresh_id != active_id:
@@ -27826,6 +27877,10 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         panel_l.addWidget(lead)
 
         entries = [
+            (
+                "Window sizing and shutdown · December 2026",
+                "Player controls wrap in narrow windows. Settings uses a wider, centered layout. Closing Omega retires pending catalog updates.",
+            ),
             (
                 "Profile colors and navigation · December 2026",
                 "New viewers start with Aurora and their own artwork. The navigation highlight follows the active page.",

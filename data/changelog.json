@@ -1,5 +1,28 @@
 [
   {
+    "id": "OMEGA-SETTINGS-003",
+    "date": "2026-12-25",
+    "title": "Resize Settings and Player together and stop late catalog updates",
+    "area": "settings",
+    "summary": "Center the wider Settings panel. Wrap windowed Player controls so a hidden page no longer locks the window width. Stop event handling and catalog delivery when the window is destroyed or the app exits.",
+    "files_changed": [
+      "data/changelog.json",
+      "docs/SETTINGS_REDESIGN.md",
+      "library/ingestion_worker.py",
+      "player/controller.py",
+      "tests/test_catalog_lifetime.py",
+      "tests/test_settings_hub.py",
+      "tests/test_settings_profiles.py",
+      "ui/settings_hub.py"
+    ],
+    "tests_run": [
+      "Offscreen Qt controller with full control fixture, profile restart, normal close and rapid deletion",
+      "Nine Settings sections at 760 and 1920 logical pixels at 100% and 150% scaling",
+      "Catalog completion, shutdown during refresh, ordinary cancellation and deleted sender checks"
+    ],
+    "notes": "Original Windows UI and native playback require separate verification. No changes to media, profile storage or the fullscreen controller."
+  },
+  {
     "id": "OMEGA-SETTINGS-002",
     "date": "2026-12-25",
     "title": "Keep new profiles independent and synchronize navigation",
