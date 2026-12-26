@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QObject, QEvent
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
@@ -44,6 +44,9 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
     ghost_fill = _rgba(panel_alt, max(40, min(255, button_alpha + 100)))
     combo_fill = _rgba(panel_alt, max(44, min(255, panel_alpha)))
     list_fill = _rgba(panel, max(56, min(255, panel_alpha)))
+    light = QColor(bar_top).lightness() > 145
+    track, progress, knob = (("#717885", "#07285A", "#101622") if light else
+                             ("#68778D", "#74F3FF", "#FFFFFF"))
     return f"""
     QWidget#{container_name} {{
         background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
@@ -98,6 +101,14 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
         color: {text};
     }}
 
+    QWidget#{container_name} QPushButton[chromeRole]:focus,
+    QWidget#{container_name} QPushButton[chromeRole]:hover:focus {{
+        background: #102542;
+        color: white;
+        border: 2px solid #FFDB54;
+        padding: 2px 8px;
+    }}
+
     QWidget#{container_name} QLabel[chromeRole="time"] {{
         color: {text};
         font-family: Consolas, 'Courier New', monospace;
@@ -114,22 +125,27 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
     }}
 
     QWidget#{container_name} QSlider[chromeRole="seek"]::groove:horizontal {{
-        height: 4px;
-        background: {_rgba(panel_alt, max(60, min(255, panel_alpha - 46)))};
+        height: 6px;
+        background: {track};
         border-radius: 2px;
     }}
 
     QWidget#{container_name} QSlider[chromeRole="seek"]::sub-page:horizontal {{
-        background: {primary};
+        background: {progress};
         border-radius: 2px;
     }}
 
     QWidget#{container_name} QSlider[chromeRole="seek"]::handle:horizontal {{
         width: 12px;
-        margin: -6px 0;
-        background: {text};
-        border-radius: 5px;
-        border: 1px solid {border};
+        margin: -5px 0;
+        background: {knob};
+        border-radius: 7px;
+        border: 2px solid {bar_top};
+    }}
+
+    QWidget#{container_name} QSlider[chromeRole="seek"]::handle:horizontal:focus {{
+        background: #FFDB54;
+        border: 2px solid #102542;
     }}
 
     QWidget#{container_name} QSlider[chromeRole="volume"]::groove:horizontal {{
@@ -220,6 +236,16 @@ def apply_controls_shadow(container: Optional[QWidget], palette: Optional[Dict[s
         pass
 
 
+class _ButtonKeys(QObject):
+    """Keep native Space handling. Consume Return once, including keypad Enter."""
+    def eventFilter(self, button, event):
+        if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            if not event.isAutoRepeat() and button.isEnabled() and button.isVisible():
+                button.click()
+            return True
+        return False
+
+
 def configure_control_button(
     button: Optional[QPushButton],
     *,
@@ -234,7 +260,11 @@ def configure_control_button(
     button.setText(text)
     button.setProperty("chromeRole", role)
     button.setCursor(Qt.PointingHandCursor)
-    button.setFocusPolicy(Qt.NoFocus)
+    button.setFocusPolicy(Qt.StrongFocus)
+    button.setAccessibleName(tooltip)
+    if not hasattr(button, "_omega_keys"):
+        button._omega_keys = _ButtonKeys(button)
+        button.installEventFilter(button._omega_keys)
     button.setMinimumHeight(26)
     button.setMaximumHeight(26)
     button.setMinimumWidth(int(min_w))

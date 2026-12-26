@@ -111,10 +111,7 @@ class FullscreenVideoWindow(QWidget):
         self.controls = QWidget(self)
         self.controls.setObjectName("fsControls")
         self.controls.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        try:
-            self.controls.setWindowFlag(Qt.WindowDoesNotAcceptFocus, True)
-        except Exception:
-            pass
+        self.controls.setAttribute(Qt.WA_ShowWithoutActivating)
         self.controls.setAttribute(Qt.WA_StyledBackground, True)
         self.controls.setAttribute(Qt.WA_TranslucentBackground, True)
         self.controls.setMouseTracking(True)
@@ -339,7 +336,12 @@ class FullscreenVideoWindow(QWidget):
             if event.key() == Qt.Key_Escape:
                 self.requestExitFullscreen.emit()
                 return True
-            if event.key() == Qt.Key_Space:
+            if event.key() in (Qt.Key_Tab, Qt.Key_Backtab) and obj is not self.controls:
+                self._show_controls()
+                self.controls.activateWindow()
+                (self.fullBtn if event.key() == Qt.Key_Backtab else self.seek).setFocus(Qt.TabFocusReason)
+                return True
+            if event.key() == Qt.Key_Space and not event.isAutoRepeat():
                 self.requestTogglePlayPause.emit()
                 return True
         return super().eventFilter(obj, event)
@@ -353,7 +355,7 @@ class FullscreenVideoWindow(QWidget):
         self.controls.raise_()
 
     def _hide_controls(self):
-        if self._userDragging:
+        if self._userDragging or (self.controls.isActiveWindow() and self.controls.focusWidget()):
             return
         self.controls.hide()
         if self._controlsVisible:

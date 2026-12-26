@@ -1,5 +1,15 @@
 [
   {
+    "id": "WO-OMEGA-EXE-011",
+    "date": "2026-12-25",
+    "title": "Keyboard access and private Windows builds",
+    "area": "player",
+    "summary": "Use Tab and Shift+Tab to reach Player actions and Space or Enter to activate them. The seek track and focus indicator are easier to see.",
+    "files_changed": ["player/controller.py", "player/player_chrome.py", "player/video_surface.py", "packaging/omega_entry.py", "app/desktop_probe.py", "packaging/local_release.py", "Build-Omega.cmd", "tests/test_player_keys.py", "README.md", "docs/WINDOWS_EXECUTABLE.md", "data/changelog.json"],
+    "tests_run": ["Player key activation, fullscreen shortcuts and controller profile integration"],
+    "notes": "Private Windows candidates use the approved input inventory and separate version folders."
+  },
+  {
     "id": "OMEGA-SETTINGS-003",
     "date": "2026-12-25",
     "title": "Resize Settings and Player together and stop late catalog updates",

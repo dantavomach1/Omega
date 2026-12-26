@@ -1,7 +1,28 @@
 # Omega Windows executable — candidate track
 
-Status: frozen synthetic probe verified; **no genuine Omega candidate executable has been built yet**.
-This source snapshot lacks the original Designer UI and native playback runtime.
+## WO-OMEGA-EXE-011 local rebuild
+
+Double-click Build-Omega.cmd in the checkout. For unattended use run
+the configured Python with `packaging/local_release.py --no-open`.
+The private file `../omega-build.json` contains absolute paths named
+`python`, `ui`, `native`, `review`, `pytest_path` (test packages),
+`inno` (compiler folder), and `output`, plus the previously approved
+`approval_sha256` of the review JSON. Keep it outside the repository.
+Use the pinned isolated interpreter and a writable, private output directory.
+Review changed resources separately before updating any approval.
+
+Each invocation creates a new UTC/commit/random directory. Inspect release.json
+and the step logs. A verified portable archive remains usable if installer
+compilation subsequently fails. Extract the whole Omega folder before launch.
+Normal launches share the current user's LocalAppData/Omega. For isolated tests
+redirect LOCALAPPDATA, APPDATA and TEMP in the child to disposable folders.
+The desktop runtime probes require the existing temporary authorization
+marker and token. Use desktop-create once, desktop-check on restart and
+desktop-play with a temporary synthetic sample.avi and matching sample.srt.
+
+For rollback, close Omega and launch the earlier verified folder only if its
+data schema is compatible. Keep independent state backups before changing
+versions. Never replace a live folder or restore data automatically.
 
 ## Required inputs
 

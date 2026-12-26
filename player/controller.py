@@ -2455,7 +2455,7 @@ class PlayerController(QObject):
         if self._mpv is not None:
             QTimer.singleShot(0, lambda: self._mpv.set_wid(int(self.videoHost.winId())) if self._mpv is not None and self.videoHost is not None else None)
 
-    def _player_attach_video_host_to_page(self) -> None:
+    def _player_attach_video_host_to_page(self, *, rebind: bool = True) -> None:
         if self.videoHost is None or self.videoFrame is None:
             return
         if self.videoHost.parentWidget() is self.videoFrame:
@@ -2479,7 +2479,7 @@ class PlayerController(QObject):
         mini = getattr(self, "_player_floating_mini", None)
         if mini is not None:
             mini.set_video_widget(None)
-        if self._mpv is not None:
+        if rebind and self._mpv is not None:
             QTimer.singleShot(0, lambda: self._mpv.set_wid(int(self.videoHost.winId())) if self._mpv is not None and self.videoHost is not None else None)
 
     def _player_apply_floating_mini_default_geometry(self) -> None:
@@ -2549,7 +2549,8 @@ class PlayerController(QObject):
         else:
             if mini.isVisible():
                 mini.hide()
-            self._player_attach_video_host_to_page()
+            if not fullscreen:
+                self._player_attach_video_host_to_page()
 
     def _player_has_active_session(self) -> bool:
         if bool(getattr(self, "_player_session_active", False)):
@@ -4817,6 +4818,17 @@ class PlayerController(QObject):
             host_lay.addLayout(bottom_row)
 
         lay.addWidget(host, 1)
+        # Follow the visual rows after each reparent, including conditional actions.
+        previous = None
+        for i in range(host_lay.count()):
+            row = host_lay.itemAt(i).layout()
+            for j in range(row.count()):
+                control = row.itemAt(j).widget()
+                if control is None or isinstance(control, QLabel):
+                    continue
+                if previous is not None:
+                    QWidget.setTabOrder(previous, control)
+                previous = control
         self._player_controls_bar_layout_mode = mode
 
     def _player_init_now_playing_title_label(self) -> None:
@@ -6706,10 +6718,13 @@ class PlayerController(QObject):
 
         self._fs_window.showFullScreen()
 
-        QTimer.singleShot(
-            0,
-            lambda: self._mpv.set_wid(int(self._fs_window.videoSurface.winId()))
-        )
+        # Keep the live MPV child bound to its original HWND during playback.
+        if self.videoHost is not None:
+            surface = self._fs_window.videoSurface
+            layout = QVBoxLayout(surface)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(self.videoHost)
+            self.videoHost.show()
 
         try:
             if self.playerVolumeSlider is not None:
@@ -7046,8 +7061,8 @@ class PlayerController(QObject):
         if not getattr(self, "_fs_window", None):
             return
 
-        if self.videoHost and self._mpv:
-            self._mpv.set_wid(int(self.videoHost.winId()))
+        if self.videoHost is not None:
+            self._player_attach_video_host_to_page(rebind=False)
 
         self._fs_window.close()
         self._fs_window = None

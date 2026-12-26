@@ -302,6 +302,13 @@ def runtime_probe_child(mode: str) -> int:
             not (directory / "authorization").is_file() or
             (directory / "authorization").read_text(encoding="ascii") != token):
         return 65
+    if mode.startswith("desktop-"):
+        configure_test_environment(directory)
+        os.environ.pop("QT_QPA_PLATFORM", None)
+        os.environ.pop("TMDB_API_KEY", None)
+        from omega.app.desktop_probe import exercise
+        return run_guarded(directory / "Omega", lambda: exercise(directory, mode),
+                           lambda title, detail: None)
     root = directory / "OmegaTest"
     if mode == "restore-hold":
         # Test-only injection, never used by normal app or maintenance startup.
@@ -606,7 +613,8 @@ def run() -> int:
     modes.add_argument("--runtime-test", type=Path, metavar="REPORT_JSON")
     modes.add_argument("--backup-test", type=Path, metavar="REPORT_JSON")
     modes.add_argument("--maintenance", action="store_true")
-    modes.add_argument("--runtime-probe", choices=("hold", "clean", "failure", "callback", "restore-hold"), help=argparse.SUPPRESS)
+    modes.add_argument("--runtime-probe", choices=("hold", "clean", "failure", "callback", "restore-hold",
+                                                  "desktop-create", "desktop-check", "desktop-play"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.runtime_probe:
         return runtime_probe_child(args.runtime_probe) if getattr(sys, "frozen", False) else 65
