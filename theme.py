@@ -50,7 +50,9 @@ def apply_omega_palette(
     if app is None:
         return
 
-    app.setStyle("Fusion")
+    # Reinstalling Fusion on every palette edit re-polishes every Qt widget.
+    if app.style().name().casefold() != "fusion":
+        app.setStyle("Fusion")
 
     payload = colors if isinstance(colors, Mapping) else {}
     background = _color(payload.get("background"), "#05070B")

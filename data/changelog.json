@@ -1,5 +1,26 @@
 [
   {
+    "id": "OMEGA-SETTINGS-001",
+    "date": "2026-12-25",
+    "title": "Responsive settings and theme previews",
+    "area": "settings",
+    "summary": "Separate profile, appearance, playback and library controls. Preview themes, apply or undo a palette, and preserve backgrounds, typography and launch preferences.",
+    "files_changed": [
+      "data/changelog.json",
+      "docs/SETTINGS_REDESIGN.md",
+      "player/controller.py",
+      "tests/test_settings_hub.py",
+      "theme.py",
+      "ui/settings_hub.py",
+      "ui/theme_browser.py"
+    ],
+    "tests_run": [
+      "Python compileall and pytest with PySide6 6.8.3",
+      "Offscreen controller exercise with synthetic main window and disposable profiles"
+    ],
+    "notes": "Full Windows UI, local playback and owner acceptance remain to be checked."
+  },
+  {
     "id": "WO-OMEGA-EXE-010",
     "date": "2026-12-17",
     "title": "Original Qt resource compilation and frozen registration",

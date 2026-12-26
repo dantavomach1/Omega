@@ -202,6 +202,7 @@ from omega.ui.layout_engine import (
     rects_overlap,
     validate_layout,
 )
+from omega.ui.settings_hub import SettingsHub
 from omega.ui.theme_catalog import OMEGA_CURATED_THEME_NAMES, OMEGA_THEME_PRESETS, THEME_CATEGORIES
 from omega.player.home_runtime import HomeRuntimeCoordinator
 from omega.player.player_chrome import (
@@ -1671,23 +1672,10 @@ class PlayerController(QObject):
         self._sources_table: Optional[QTableWidget] = None
         self._sources_status_label: Optional[QLabel] = None
         self._media_editor_fields: Dict[str, QLineEdit] = {}
-        self._fonts_family_combo: Optional[QComboBox] = None
-        self._fonts_scale_slider: Optional[QSlider] = None
-        self._fonts_weight_combo: Optional[QComboBox] = None
-        self._fonts_density_combo: Optional[QComboBox] = None
-        self._fonts_token_label: Optional[QLabel] = None
-        self._fonts_preview_widgets: List[QWidget] = []
-        self._intro_animation_combo: Optional[QComboBox] = None
-        self._intro_animation_enabled_check: Optional[QCheckBox] = None
-        self._intro_animation_duration_combo: Optional[QComboBox] = None
-        self._intro_animation_play_once_check: Optional[QCheckBox] = None
+        self._settings_hub: Optional[SettingsHub] = None
         self._home_intro_effect: Optional[QGraphicsOpacityEffect] = None
         self._home_intro_anim: Optional[QPropertyAnimation] = None
         self._home_intro_played_this_launch = False
-        self._search_intro_tab: Optional[QWidget] = None
-        self._theme_gallery_cards: Dict[str, QWidget] = {}
-        self._theme_gallery_filter: Optional[QLineEdit] = None
-
         # Watch Home scroll viewport for resize events
         try:
             if self.homeScrollArea is not None:
@@ -2957,14 +2945,14 @@ class PlayerController(QObject):
                     "library": getattr(self, "_search_library_tab", None),
                     "media": getattr(self, "_search_media_library_tab", None),
                     "sources": getattr(self, "_search_sources_tab", None),
-                    "themes": getattr(self, "_search_themes_tab", None),
-                    "fonts": getattr(self, "_search_fonts_tab", None),
-                    "layout": getattr(self, "_search_layout_tab", None),
-                    "intro": getattr(self, "_search_intro_tab", None),
-                    "animations": getattr(self, "_search_intro_tab", None),
                     "settings": getattr(self, "_search_personalize_tab", None),
                 }
-                target_tab = tab_map.get(str(search_tab))
+                section = "intro" if search_tab == "animations" else str(search_tab)
+                if section in {"settings", "themes", "intro", "layout", "fonts"}:
+                    self._settings_hub.open_section(section)
+                    target_tab = self._search_personalize_tab
+                else:
+                    target_tab = tab_map.get(str(search_tab))
                 if target_tab is not None and self._search_tabs is not None:
                     self._search_tabs.setCurrentWidget(target_tab)
                 elif search_tab in {"discover", "library"} and self._search_tabs is not None:
@@ -16583,30 +16571,15 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         self._search_tabs.addTab(self._search_sources_tab, "Sources")
         self._sources_build_tab(self._search_sources_tab)
 
-        self._search_themes_tab = QWidget(self._search_tabs)
-        self._search_themes_tab.setObjectName("searchThemesTab")
-        self._search_tabs.addTab(self._search_themes_tab, "Themes")
-        self._themes_build_focused_tab(self._search_themes_tab)
-
-        self._search_fonts_tab = QWidget(self._search_tabs)
-        self._search_fonts_tab.setObjectName("searchFontsTab")
-        self._search_tabs.addTab(self._search_fonts_tab, "Fonts")
-        self._fonts_build_tab(self._search_fonts_tab)
-
-        self._search_layout_tab = QWidget(self._search_tabs)
-        self._search_layout_tab.setObjectName("searchLayoutTab")
-        self._search_tabs.addTab(self._search_layout_tab, "Layout")
-        self._layout_build_tabbed_page(self._search_layout_tab)
-
-        self._search_intro_tab = QWidget(self._search_tabs)
-        self._search_intro_tab.setObjectName("searchIntroAnimationsTab")
-        self._search_tabs.addTab(self._search_intro_tab, "Intro Animations")
-        self._intro_build_tab(self._search_intro_tab)
-
         self._search_personalize_tab = QWidget(self._search_tabs)
         self._search_personalize_tab.setObjectName("searchSettingsTab")
         self._search_tabs.addTab(self._search_personalize_tab, "Settings")
-        self._settings_build_general_tab(self._search_personalize_tab)
+        settings_layout = QVBoxLayout(self._search_personalize_tab)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
+        self._settings_hub = SettingsHub(
+            self, OMEGA_VERSION, (_BG_IMAGE_FIT_CHOICES, _BG_VIDEO_FIT_CHOICES, _BG_ANCHOR_CHOICES)
+        )
+        settings_layout.addWidget(self._settings_hub)
 
         self._search_query.textChanged.connect(lambda _t: self._search_request_refresh())
         self._search_type_filter.currentIndexChanged.connect(lambda _i: self._search_request_refresh())
@@ -16981,322 +16954,7 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             item.setData(Qt.UserRole, getattr(candidate, "candidate_id", ""))
             widget.addItem(item)
 
-    def _themes_build_focused_tab(self, tab: QWidget) -> None:
-        body, lay = self._make_page_scroll(tab, max_width=1540)
-        title = QLabel("Themes", body)
-        title.setObjectName("settingsPageTitle")
-        lay.addWidget(title)
-        toolbar = QHBoxLayout()
-        self._theme_gallery_filter = QLineEdit(body)
-        self._theme_gallery_filter.setPlaceholderText("Search themes")
-        self._theme_gallery_filter.textChanged.connect(lambda _text: self._themes_filter_gallery())
-        toolbar.addWidget(self._theme_gallery_filter, 1)
-        active = QLabel(f"Active: {self._personalization.get('preset', 'Aurora')}", body)
-        active.setObjectName("settingsMutedText")
-        toolbar.addWidget(active)
-        lay.addLayout(toolbar)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(14)
-        self._theme_gallery_cards = {}
-        names = sorted(OMEGA_THEME_PRESETS.keys(), key=lambda value: str(value).casefold())
-        for idx, name in enumerate(names):
-            card = self._theme_create_gallery_card(body, name)
-            self._theme_gallery_cards[str(name)] = card
-            grid.addWidget(card, idx // 2, idx % 2)
-        lay.addLayout(grid)
-        lay.addStretch(1)
-
-    def _theme_create_gallery_card(self, parent: QWidget, name: str) -> QWidget:
-        payload = OMEGA_THEME_PRESETS.get(str(name), {})
-        colors = dict((payload.get("colors", {}) if isinstance(payload, dict) else {}) or {})
-        base = dict((OMEGA_THEME_PRESETS.get("Aurora", {}).get("colors", {}) if isinstance(OMEGA_THEME_PRESETS.get("Aurora", {}), dict) else {}) or {})
-        base.update(colors)
-        c = lambda key, fallback: self._personalization_norm_hex(str(base.get(key, fallback) or fallback), fallback)
-        bg = c("background", "#05070B")
-        panel = c("surface_soft", c("background_alt", "#101927"))
-        card_bg = c("card", "#161F2D")
-        text = c("text", "#F5F8FE")
-        muted = c("muted_text", "#B5C0D2")
-        accent = c("primary", "#6E9EFF")
-        secondary = c("secondary", "#58C6B8")
-        border = c("border", "#2B3950")
-        chip = c("chip", "#132338")
-        is_active = str(self._personalization.get("preset", "") or "") == str(name)
-
-        outer = QFrame(parent)
-        outer.setObjectName("themePreviewCard")
-        outer.setMinimumHeight(270)
-        outer.setStyleSheet(
-            f"QFrame#themePreviewCard {{ background: {bg}; border: 1px solid {border}; border-radius: 18px; }}"
-            f"QLabel {{ color: {text}; background: transparent; }}"
-            f"QLabel#themeMuted {{ color: {muted}; }}"
-            f"QLineEdit {{ background: {card_bg}; color: {text}; border: 1px solid {border}; border-radius: 10px; padding: 7px 9px; }}"
-            f"QPushButton {{ background: {chip}; color: {text}; border: 1px solid {border}; border-radius: 10px; padding: 7px 10px; font-weight: 700; }}"
-            f"QPushButton#themePrimaryButton {{ background: {accent}; color: #FFFFFF; border-color: {accent}; }}"
-        )
-        lay = QVBoxLayout(outer)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(9)
-
-        header = QHBoxLayout()
-        title = QLabel(str(name), outer)
-        title.setObjectName("themeCardTitle")
-        title.setStyleSheet("font-size: 15px; font-weight: 800;")
-        header.addWidget(title, 1)
-        badge = QLabel("ACTIVE" if is_active else str(payload.get("category", "dark")).replace("_", " ").title(), outer)
-        badge.setObjectName("themeActiveBadge")
-        badge.setProperty("theme_name", str(name))
-        badge.setStyleSheet(
-            f"color: #FFFFFF; background: {accent if is_active else chip}; border: 1px solid {accent}; "
-            "border-radius: 9px; padding: 3px 7px; font-size: 10px; font-weight: 800;"
-        )
-        header.addWidget(badge)
-        lay.addLayout(header)
-
-        mini = QFrame(outer)
-        mini.setStyleSheet(f"background: {panel}; border: 1px solid {border}; border-radius: 14px;")
-        mini_l = QVBoxLayout(mini)
-        mini_l.setContentsMargins(10, 10, 10, 10)
-        mini_l.setSpacing(7)
-        nav = QLabel("Selected nav pill", mini)
-        nav.setStyleSheet(f"color: #FFFFFF; background: {accent}; border-radius: 9px; padding: 5px 8px; font-weight: 800;")
-        mini_l.addWidget(nav)
-        sample_card = QFrame(mini)
-        sample_card.setStyleSheet(f"background: {card_bg}; border: 1px solid {border}; border-radius: 12px;")
-        sc_l = QVBoxLayout(sample_card)
-        sc_l.setContentsMargins(10, 8, 10, 8)
-        sample_title = QLabel("Theme preview title", sample_card)
-        sample_title.setStyleSheet("font-weight: 800;")
-        sample_muted = QLabel("Muted metadata and card copy", sample_card)
-        sample_muted.setObjectName("themeMuted")
-        sc_l.addWidget(sample_title)
-        sc_l.addWidget(sample_muted)
-        mini_l.addWidget(sample_card)
-        inp = QLineEdit("Input surface", mini)
-        mini_l.addWidget(inp)
-        row = QHBoxLayout()
-        primary = QPushButton("Primary", mini)
-        primary.setObjectName("themePrimaryButton")
-        secondary_btn = QPushButton("Secondary", mini)
-        row.addWidget(primary)
-        row.addWidget(secondary_btn)
-        row.addStretch(1)
-        swatch = QLabel("", mini)
-        swatch.setFixedSize(28, 28)
-        swatch.setStyleSheet(f"background: {secondary}; border: 1px solid {accent}; border-radius: 8px;")
-        row.addWidget(swatch)
-        mini_l.addLayout(row)
-        lay.addWidget(mini)
-        apply_btn = QPushButton("Apply Theme", outer)
-        apply_btn.setObjectName("themePrimaryButton")
-        apply_btn.clicked.connect(lambda _checked=False, preset=name: self._themes_apply_named_preset(preset))
-        lay.addWidget(apply_btn)
-        return outer
-
-    def _themes_refresh_gallery_badges(self) -> None:
-        current = str(self._personalization.get("preset", "") or "")
-        tab = getattr(self, "_search_themes_tab", None)
-        if tab is None:
-            return
-        try:
-            labels = tab.findChildren(QLabel, "themeActiveBadge")
-        except Exception:
-            labels = []
-        for label in labels:
-            try:
-                name = str(label.property("theme_name") or "")
-                payload = OMEGA_THEME_PRESETS.get(name, {})
-                label.setText("ACTIVE" if name == current else str(payload.get("category", "dark")).replace("_", " ").title())
-            except Exception:
-                pass
-
-    def _themes_filter_gallery(self) -> None:
-        needle = str(self._theme_gallery_filter.text() if self._theme_gallery_filter is not None else "").strip().casefold()
-        for name, widget in (getattr(self, "_theme_gallery_cards", {}) or {}).items():
-            try:
-                payload = OMEGA_THEME_PRESETS.get(str(name), {})
-                hay = f"{name} {payload.get('description', '') if isinstance(payload, dict) else ''} {payload.get('category', '') if isinstance(payload, dict) else ''}".casefold()
-                widget.setVisible((not needle) or needle in hay)
-            except Exception:
-                pass
-
-    def _themes_apply_named_preset(self, preset: str) -> None:
-        if str(preset) not in OMEGA_THEME_PRESETS:
-            return
-        self._personalization = self._personalization_default(str(preset))
-        self._personalization_save()
-        self._personalization_apply_current_theme()
-        self._personalization_sync_inputs_from_config()
-        self._themes_refresh_gallery_badges()
-
-    def _fonts_build_tab(self, tab: QWidget) -> None:
-        body, lay = self._make_page_scroll(tab, max_width=1220)
-        title = QLabel("Font Station", body)
-        title.setObjectName("settingsPageTitle")
-        lay.addWidget(title)
-
-        station = QFrame(body)
-        station.setObjectName("fontStationPanel")
-        station_l = QVBoxLayout(station)
-        station_l.setContentsMargins(16, 16, 16, 16)
-        station_l.setSpacing(12)
-        form = QFormLayout()
-        self._fonts_family_combo = FocusSafeComboBox(body)
-        try:
-            families = list(QFontDatabase.families())
-        except Exception:
-            families = []
-        preferred = self._typography_settings().get("family", self.T.typography.preferred_family)
-        for fam in ["Inter", "Segoe UI"] + [f for f in families if f not in {"Inter", "Segoe UI"}]:
-            self._fonts_family_combo.addItem(str(fam))
-        idx = self._fonts_family_combo.findText(str(preferred))
-        if idx >= 0:
-            self._fonts_family_combo.setCurrentIndex(idx)
-        self._fonts_scale_slider = PassiveWheelSlider(Qt.Horizontal, body)
-        self._fonts_scale_slider.setRange(80, 130)
-        self._fonts_scale_slider.setValue(int(self._typography_settings().get("scale", 100) or 100))
-        self._fonts_weight_combo = FocusSafeComboBox(body)
-        for label, weight in (("Regular", 400), ("Medium", 500), ("Semi Bold", 600), ("Bold", 700)):
-            self._fonts_weight_combo.addItem(label, weight)
-        weight_idx = self._fonts_weight_combo.findData(int(self._typography_settings().get("weight", 500) or 500))
-        self._fonts_weight_combo.setCurrentIndex(weight_idx if weight_idx >= 0 else 1)
-        self._fonts_density_combo = FocusSafeComboBox(body)
-        self._fonts_density_combo.addItems(["Compact", "Balanced", "Cinematic", "Large"])
-        density_idx = self._fonts_density_combo.findText(str(self._typography_settings().get("density", "Balanced")))
-        self._fonts_density_combo.setCurrentIndex(density_idx if density_idx >= 0 else 1)
-        form.addRow("Font family", self._fonts_family_combo)
-        form.addRow("Global scale", self._fonts_scale_slider)
-        form.addRow("Font weight", self._fonts_weight_combo)
-        form.addRow("Density preset", self._fonts_density_combo)
-        station_l.addLayout(form)
-        preset_row = QHBoxLayout()
-        for label, scale, weight in (("Compact", 92, 500), ("Balanced", 100, 500), ("Cinematic", 108, 600), ("Large", 118, 500)):
-            btn = QPushButton(label, station)
-            btn.clicked.connect(lambda _checked=False, s=scale, w=weight, d=label: self._fonts_apply_preset_to_controls(s, w, d))
-            preset_row.addWidget(btn)
-        preset_row.addStretch(1)
-        station_l.addLayout(preset_row)
-        row = QHBoxLayout()
-        apply_btn = QPushButton("Apply Typography", body)
-        reset_btn = QPushButton("Reset", body)
-        apply_btn.clicked.connect(self._fonts_apply_settings)
-        reset_btn.clicked.connect(self._fonts_reset_settings)
-        row.addWidget(apply_btn)
-        row.addWidget(reset_btn)
-        row.addStretch(1)
-        station_l.addLayout(row)
-        lay.addWidget(station)
-
-        self._fonts_token_label = QLabel("", body)
-        self._fonts_token_label.setObjectName("settingsMutedText")
-        self._fonts_token_label.setWordWrap(True)
-        lay.addWidget(self._fonts_token_label)
-
-        preview_grid = QGridLayout()
-        preview_grid.setHorizontalSpacing(12)
-        preview_grid.setVerticalSpacing(12)
-        self._fonts_preview_widgets = []
-        preview_specs = [
-            ("Home Rail Card Preview", ["Rail Title", "Card Title", "Card subtitle metadata"]),
-            ("Settings Form Preview", ["Page Title", "Section title", "Body copy explaining a preference."]),
-            ("Media Metadata Preview", ["Movie Title (1999)", "Runtime  |  Source  |  Confidence", "Small muted provider label"]),
-            ("Player Control Bar Preview", ["Prev Ch", "Play", "Next Ch"]),
-            ("Button Row Preview", ["Primary", "Secondary", "Ghost"]),
-            ("Input & Tab Preview", ["Selected Tab", "Input text", "Small muted label"]),
-        ]
-        for idx, (heading, lines) in enumerate(preview_specs):
-            card = self._fonts_create_preview_card(body, heading, lines)
-            self._fonts_preview_widgets.append(card)
-            preview_grid.addWidget(card, idx // 2, idx % 2)
-        lay.addLayout(preview_grid)
-        lay.addStretch(1)
-        for control in (self._fonts_family_combo, self._fonts_weight_combo, self._fonts_density_combo):
-            if control is not None:
-                control.currentIndexChanged.connect(lambda _idx=0: self._fonts_refresh_preview())
-        if self._fonts_scale_slider is not None:
-            self._fonts_scale_slider.valueChanged.connect(lambda _value=0: self._fonts_refresh_preview())
-        self._fonts_refresh_preview()
-
-    def _fonts_create_preview_card(self, parent: QWidget, heading: str, lines: List[str]) -> QWidget:
-        card = QFrame(parent)
-        card.setObjectName("fontPreviewCard")
-        card.setMinimumHeight(170)
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(8)
-        title = QLabel(str(heading), card)
-        title.setObjectName("fontPreviewHeading")
-        lay.addWidget(title)
-        for idx, text in enumerate(lines):
-            label = QLabel(str(text), card)
-            label.setObjectName(f"fontPreviewLine{idx}")
-            label.setWordWrap(True)
-            lay.addWidget(label)
-        if "Button" in heading or "Player" in heading:
-            row = QHBoxLayout()
-            for text in lines[:3]:
-                btn = QPushButton(str(text), card)
-                row.addWidget(btn)
-            row.addStretch(1)
-            lay.addLayout(row)
-        if "Input" in heading:
-            lay.addWidget(QLineEdit("Search metadata title", card))
-        lay.addStretch(1)
-        return card
-
-    def _fonts_apply_preset_to_controls(self, scale: int, weight: int, density: str) -> None:
-        if self._fonts_scale_slider is not None:
-            self._fonts_scale_slider.setValue(int(scale))
-        if self._fonts_weight_combo is not None:
-            idx = self._fonts_weight_combo.findData(int(weight))
-            if idx >= 0:
-                self._fonts_weight_combo.setCurrentIndex(idx)
-        if self._fonts_density_combo is not None:
-            idx = self._fonts_density_combo.findText(str(density))
-            if idx >= 0:
-                self._fonts_density_combo.setCurrentIndex(idx)
-        self._fonts_refresh_preview()
-
-    def _fonts_refresh_preview(self) -> None:
-        settings = self._typography_settings(from_controls=True)
-        family = str(settings.get("family") or "Segoe UI")
-        scale = int(settings.get("scale", 100) or 100)
-        weight = int(settings.get("weight", 500) or 500)
-        density = str(settings.get("density", "Balanced") or "Balanced")
-        factor = max(0.8, min(1.3, scale / 100.0))
-        base = max(8, int(round(float(self.T.typography.base_point_size) * factor)))
-        page = max(base + 7, int(round(float(self.T.typography.page_title_point_size) * factor)))
-        section = max(base + 3, int(round(float(self.T.typography.section_title_point_size) * factor)))
-        caption = max(8, int(round(float(self.T.typography.card_meta_point_size) * factor)))
-        button = max(9, int(round(float(self.T.typography.button_point_size) * factor)))
-        if self._fonts_token_label is not None:
-            self._fonts_token_label.setText(
-                f"Active tokens preview: family {family} | base {base}px | scale {scale}% | "
-                f"title {page}px | section {section}px | body {base}px | caption {caption}px | "
-                f"button {button}px | weight {weight} | density {density}"
-            )
-        for card in list(getattr(self, "_fonts_preview_widgets", []) or []):
-            try:
-                card.setStyleSheet(
-                    f"QFrame#fontPreviewCard {{ border-radius: 16px; padding: 2px; }}"
-                    f"QLabel {{ font-family: '{family}', 'Segoe UI', Arial; font-size: {base}px; font-weight: {weight}; }}"
-                    f"QLabel#fontPreviewHeading {{ font-size: {section}px; font-weight: 700; }}"
-                    f"QLabel#fontPreviewLine0 {{ font-size: {section}px; font-weight: 700; }}"
-                    f"QLabel#fontPreviewLine2 {{ font-size: {caption}px; }}"
-                    f"QPushButton {{ font-family: '{family}', 'Segoe UI', Arial; font-size: {button}px; font-weight: {weight}; }}"
-                    f"QLineEdit {{ font-family: '{family}', 'Segoe UI', Arial; font-size: {base}px; }}"
-                )
-            except Exception:
-                pass
-
-    def _typography_settings(self, *, from_controls: bool = False) -> Dict[str, Any]:
-        if from_controls:
-            family = str(self._fonts_family_combo.currentText()) if self._fonts_family_combo is not None else str(self.T.typography.preferred_family or "Segoe UI")
-            scale = int(self._fonts_scale_slider.value()) if self._fonts_scale_slider is not None else 100
-            weight = int(self._fonts_weight_combo.currentData() or 500) if self._fonts_weight_combo is not None else 500
-            density = str(self._fonts_density_combo.currentText()) if self._fonts_density_combo is not None else "Balanced"
-            return {"family": family, "scale": scale, "weight": weight, "density": density}
+    def _typography_settings(self) -> Dict[str, Any]:
         raw = self._personalization.get("typography", {})
         if not isinstance(raw, dict):
             raw = {}
@@ -17306,63 +16964,6 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             "weight": int(max(300, min(800, int(raw.get("weight", 500) or 500)))),
             "density": str(raw.get("density") or "Balanced"),
         }
-
-    def _fonts_apply_settings(self) -> None:
-        self._personalization["typography"] = self._typography_settings(from_controls=True)
-        self._personalization_save()
-        self._app_apply_typography()
-        self._personalization_apply_current_theme()
-
-    def _fonts_reset_settings(self) -> None:
-        self._personalization["typography"] = {"family": "Segoe UI", "scale": 100, "weight": 500, "density": "Balanced"}
-        self._personalization_save()
-        self._app_apply_typography()
-        self._personalization_apply_current_theme()
-        if self._fonts_family_combo is not None:
-            idx = self._fonts_family_combo.findText("Segoe UI")
-            if idx >= 0:
-                self._fonts_family_combo.setCurrentIndex(idx)
-        if self._fonts_scale_slider is not None:
-            self._fonts_scale_slider.setValue(100)
-        if self._fonts_weight_combo is not None:
-            idx = self._fonts_weight_combo.findData(500)
-            if idx >= 0:
-                self._fonts_weight_combo.setCurrentIndex(idx)
-        if self._fonts_density_combo is not None:
-            idx = self._fonts_density_combo.findText("Balanced")
-            if idx >= 0:
-                self._fonts_density_combo.setCurrentIndex(idx)
-        self._fonts_refresh_preview()
-
-    def _layout_build_tabbed_page(self, tab: QWidget) -> None:
-        body, root = self._make_page_scroll(tab, max_width=1560)
-        title = QLabel("Layout", body)
-        title.setObjectName("settingsPageTitle")
-        root.addWidget(title)
-        tabs = QTabWidget(body)
-        tabs.setObjectName("layoutContextTabs")
-        root.addWidget(tabs, 1)
-        for key, label in (("home", "Home Layout"), ("player", "Player Layout"), ("library", "Library Layout"), ("settings", "Settings Layout")):
-            page = QWidget(tabs)
-            page_l = QVBoxLayout(page)
-            page_l.setContentsMargins(12, 12, 12, 12)
-            page_l.setSpacing(10)
-            page_l.addWidget(QLabel(f"{label} controls", page))
-            preview = PageLayoutMiniPreview(page)
-            preview.setMinimumHeight(420)
-            self._layout_configure_preview(preview, key, label)
-            page_l.addWidget(preview, 1)
-            row = QHBoxLayout()
-            reset_btn = QPushButton("Reset This Layout", page)
-            apply_btn = QPushButton("Apply Saved Layout", page)
-            reset_btn.clicked.connect(lambda _checked=False, ctx=key: self._layout_reset_context(ctx))
-            apply_btn.clicked.connect(lambda _checked=False, ctx=key: self._layout_apply_context(ctx))
-            row.addWidget(reset_btn)
-            row.addWidget(apply_btn)
-            row.addStretch(1)
-            page_l.addLayout(row)
-            tabs.addTab(page, label)
-        root.addStretch(1)
 
     def _layout_configure_preview(self, preview: PageLayoutMiniPreview, key: str, label: str) -> None:
         colors = dict(self._personalization.get("colors", {}) or {})
@@ -17418,177 +17019,18 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         )
 
     def _layout_reset_context(self, key: str) -> None:
-        defaults = self._page_layouts_default()
-        if str(key) in defaults:
-            self._page_layouts[str(key)] = deepcopy(defaults[str(key)])
+        if key in ("library", "player"):
+            self._page_layouts[key] = deepcopy(self._page_layouts_default()[key])
             self._page_layouts_save()
-            self._search_apply_discover_layout_config(save=False)
-            self._settings_apply_modular_layout_config(save=False)
+            self._layout_apply_context(key)
 
     def _layout_apply_context(self, key: str) -> None:
-        if str(key) == "library":
+        if key == "library":
             self._search_apply_discover_layout_config(save=False)
-        elif str(key) == "settings":
-            self._settings_apply_modular_layout_config(save=False)
-        elif str(key) == "player":
+        elif key == "player":
             self._player_apply_elite_layout()
-        else:
+        elif key == "home":
             self._home_request_build()
-
-    def _settings_build_general_tab(self, tab: QWidget) -> None:
-        body, lay = self._make_page_scroll(tab, max_width=980)
-        title = QLabel("Settings", body)
-        title.setObjectName("settingsPageTitle")
-        lay.addWidget(title)
-
-        self._settings_build_overview(body, lay)
-
-        general = QGroupBox("General App Controls", body)
-        general.setObjectName("layoutStudioGroup")
-        general_l = QVBoxLayout(general)
-        general_l.setContentsMargins(16, 16, 16, 16)
-        general_l.setSpacing(10)
-        row = QHBoxLayout()
-        for label, handler in (
-            ("Profiles", self._viewer_show_startup_gate),
-            ("Refresh Catalog", lambda: self._home_catalog_start_async_refresh("settings-general", allow_network=True)),
-            ("Performance Monitor", self._perf_open_monitor),
-        ):
-            btn = QPushButton(label, general)
-            btn.clicked.connect(handler)
-            row.addWidget(btn)
-        row.addStretch(1)
-        general_l.addLayout(row)
-        skip_row = QHBoxLayout()
-        intro = QCheckBox("Auto-skip intro markers", general)
-        intro.setChecked(bool(self._segment_skip_store.get_auto_skip("intro")))
-        intro.toggled.connect(lambda enabled: self._player_toggle_auto_skip("intro", bool(enabled)))
-        outro = QCheckBox("Auto-skip outro markers", general)
-        outro.setChecked(bool(self._segment_skip_store.get_auto_skip("outro")))
-        outro.toggled.connect(lambda enabled: self._player_toggle_auto_skip("outro", bool(enabled)))
-        skip_row.addWidget(intro)
-        skip_row.addWidget(outro)
-        skip_row.addStretch(1)
-        general_l.addLayout(skip_row)
-        lay.addWidget(general)
-
-        lay.addWidget(self._settings_build_changelog_panel(body))
-        lay.addStretch(1)
-
-    def _intro_build_tab(self, tab: QWidget) -> None:
-        body, lay = self._make_page_scroll(tab, max_width=1120)
-        title = QLabel("Intro Animations", body)
-        title.setObjectName("settingsPageTitle")
-        lay.addWidget(title)
-
-        controls = QGroupBox("Home Entry Animation", body)
-        controls.setObjectName("layoutStudioGroup")
-        controls_l = QVBoxLayout(controls)
-        controls_l.setContentsMargins(16, 16, 16, 16)
-        controls_l.setSpacing(12)
-        form = QFormLayout()
-        self._intro_animation_enabled_check = QCheckBox("Enable animation", controls)
-        self._intro_animation_enabled_check.setChecked(bool(self._intro_animation_settings().get("enabled", True)))
-        self._intro_animation_combo = FocusSafeComboBox(controls)
-        self._intro_animation_combo.addItems([
-            "Rail Cascade",
-            "Cinematic Aperture",
-            "Glass Console Boot",
-            "Poster Constellation",
-            "Command Sweep",
-            "Minimal Fade",
-            "No Animation",
-        ])
-        idx = self._intro_animation_combo.findText(str(self._intro_animation_settings().get("style", "Rail Cascade")))
-        if idx >= 0:
-            self._intro_animation_combo.setCurrentIndex(idx)
-        self._intro_animation_duration_combo = FocusSafeComboBox(controls)
-        self._intro_animation_duration_combo.addItems(["Fast", "Balanced", "Cinematic"])
-        dur_idx = self._intro_animation_duration_combo.findText(str(self._intro_animation_settings().get("duration", "Balanced")))
-        self._intro_animation_duration_combo.setCurrentIndex(dur_idx if dur_idx >= 0 else 1)
-        self._intro_animation_play_once_check = QCheckBox("Play once per launch", controls)
-        self._intro_animation_play_once_check.setChecked(bool(self._intro_animation_settings().get("play_once", True)))
-        form.addRow("Enabled", self._intro_animation_enabled_check)
-        form.addRow("Animation", self._intro_animation_combo)
-        form.addRow("Speed", self._intro_animation_duration_combo)
-        form.addRow("Repeat", self._intro_animation_play_once_check)
-        controls_l.addLayout(form)
-        row = QHBoxLayout()
-        save_btn = QPushButton("Save Intro Animation", controls)
-        preview_btn = QPushButton("Preview Selected", controls)
-        reset_btn = QPushButton("Reset", controls)
-        save_btn.clicked.connect(self._intro_animation_save_settings)
-        preview_btn.clicked.connect(lambda _checked=False: self._home_play_intro_animation(force=True))
-        reset_btn.clicked.connect(self._intro_animation_reset_settings)
-        row.addWidget(save_btn)
-        row.addWidget(preview_btn)
-        row.addWidget(reset_btn)
-        row.addStretch(1)
-        controls_l.addLayout(row)
-        lay.addWidget(controls)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(12)
-        descriptions = [
-            ("Rail Cascade", "Rails fade in one after another with a clean media-command rhythm."),
-            ("Cinematic Aperture", "A dark cinematic reveal that feels like a lens opening."),
-            ("Glass Console Boot", "Panels come online with a polished command-console feel."),
-            ("Poster Constellation", "Poster ghosts appear softly before the Home rails settle."),
-            ("Command Sweep", "A subtle sweep reveals the page sections."),
-            ("Minimal Fade", "Fast, quiet, and practical."),
-            ("No Animation", "Disable the effect entirely."),
-        ]
-        for idx, (name, desc) in enumerate(descriptions):
-            grid.addWidget(self._intro_create_option_card(body, name, desc), idx // 2, idx % 2)
-        lay.addLayout(grid)
-        lay.addStretch(1)
-
-    def _intro_create_option_card(self, parent: QWidget, name: str, description: str) -> QWidget:
-        card = QFrame(parent)
-        card.setObjectName("introOptionCard")
-        card.setMinimumHeight(132)
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(7)
-        title = QLabel(str(name), card)
-        title.setObjectName("settingsSectionTitle")
-        body = QLabel(str(description), card)
-        body.setObjectName("settingsMutedText")
-        body.setWordWrap(True)
-        choose = QPushButton("Select", card)
-        choose.clicked.connect(lambda _checked=False, value=name: self._intro_select_animation(value))
-        lay.addWidget(title)
-        lay.addWidget(body)
-        lay.addStretch(1)
-        lay.addWidget(choose)
-        return card
-
-    def _intro_select_animation(self, name: str) -> None:
-        if self._intro_animation_combo is not None:
-            idx = self._intro_animation_combo.findText(str(name))
-            if idx >= 0:
-                self._intro_animation_combo.setCurrentIndex(idx)
-        if str(name) == "No Animation" and self._intro_animation_enabled_check is not None:
-            self._intro_animation_enabled_check.setChecked(False)
-        elif self._intro_animation_enabled_check is not None:
-            self._intro_animation_enabled_check.setChecked(True)
-
-    def _intro_animation_reset_settings(self) -> None:
-        self._personalization["intro_animation"] = {"enabled": True, "style": "Rail Cascade", "duration": "Balanced", "play_once": True}
-        self._personalization_save()
-        if self._intro_animation_enabled_check is not None:
-            self._intro_animation_enabled_check.setChecked(True)
-        if self._intro_animation_combo is not None:
-            idx = self._intro_animation_combo.findText("Rail Cascade")
-            if idx >= 0:
-                self._intro_animation_combo.setCurrentIndex(idx)
-        if self._intro_animation_duration_combo is not None:
-            idx = self._intro_animation_duration_combo.findText("Balanced")
-            if idx >= 0:
-                self._intro_animation_duration_combo.setCurrentIndex(idx)
-        if self._intro_animation_play_once_check is not None:
-            self._intro_animation_play_once_check.setChecked(True)
 
     def _intro_animation_settings(self) -> Dict[str, Any]:
         raw = self._personalization.get("intro_animation", {})
@@ -17600,18 +17042,6 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             "duration": str(raw.get("duration") or "Balanced"),
             "play_once": bool(raw.get("play_once", True)),
         }
-
-    def _intro_animation_save_settings(self) -> None:
-        style = str(self._intro_animation_combo.currentText()) if self._intro_animation_combo is not None else "Rail Cascade"
-        self._personalization["intro_animation"] = {
-            "enabled": bool(self._intro_animation_enabled_check.isChecked()) if self._intro_animation_enabled_check is not None else True,
-            "style": style,
-            "duration": str(self._intro_animation_duration_combo.currentText()) if self._intro_animation_duration_combo is not None else "Balanced",
-            "play_once": bool(self._intro_animation_play_once_check.isChecked()) if self._intro_animation_play_once_check is not None else True,
-        }
-        if style == "No Animation":
-            self._personalization["intro_animation"]["enabled"] = False
-        self._personalization_save()
 
     def _home_play_intro_animation(self, *, force: bool = False) -> None:
         cfg = self._intro_animation_settings()
@@ -21207,9 +20637,9 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         except Exception:
             pass
 
-    def _personalization_save(self) -> None:
+    def _personalization_save(self, *, force: bool = False) -> None:
         self._home_state["personalization"] = self._personalization
-        self._home_state_save()
+        self._home_state_save(force=force)
         try:
             bg = self._personalization.get("background", {}) if isinstance(self._personalization.get("background"), dict) else {}
             glob = bg.get("global", {}) if isinstance(bg.get("global"), dict) else {}
@@ -24727,6 +24157,11 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         if not self._search_initialized:
             self._bg_trace("sync-inputs", "skipped-search-not-initialized")
             return
+        if self._settings_hub is not None:
+            # The older all-in-one editor owns a different set of controls.
+            self._settings_hub.sync()
+            self._settings_refresh_overview(force=False)
+            return
         self._personalization_syncing_inputs = True
         try:
             colors = dict(self._personalization.get("colors", {}) or {})
@@ -25071,7 +24506,7 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         else:
             self._bg_trace("browse-page-video", "cancelled")
 
-    def _personalization_apply_current_theme(self) -> None:
+    def _personalization_apply_current_theme(self, *, user_edit: bool = False) -> None:
         self._bg_trace("theme-apply", "start")
         colors = dict(self._personalization.get("colors", {}) or {})
         preset_name = str(self._personalization.get("preset", "Aurora") or "Aurora")
@@ -25626,7 +25061,7 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         except Exception:
             pass
 
-        self._personalization_save()
+        self._personalization_save(force=user_edit)
         bg_now = self._personalization.get("background", {}) if isinstance(self._personalization.get("background"), dict) else {}
         glob_now = bg_now.get("global", {}) if isinstance(bg_now.get("global"), dict) else {}
         self._bg_trace(
@@ -28248,23 +27683,17 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         if tabs is None:
             return
         current = tabs.currentWidget()
-        if current is getattr(self, "_search_personalize_tab", None):
+        in_settings = current is self._search_personalize_tab
+        tabs.tabBar().setVisible(not in_settings)
+        if in_settings:
+            self._settings_hub.sync()
             self._settings_refresh_overview(force=False)
-            return
-        if current is getattr(self, "_search_layout_tab", None):
-            self._discover_layout_sync_editor_from_state()
-            self._settings_layout_sync_editor_from_state()
-            self._player_layout_sync_editor_from_state()
-            self._studio_refresh_live_previews()
             return
         if current is getattr(self, "_search_media_library_tab", None):
             self._media_library_refresh_list()
             return
         if current is getattr(self, "_search_sources_tab", None):
             self._sources_refresh_page()
-            return
-        if current is getattr(self, "_search_fonts_tab", None):
-            self._fonts_refresh_preview()
             return
         if current is getattr(self, "_search_discover_tab", None):
             self._search_request_refresh()
@@ -28396,6 +27825,10 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         panel_l.addWidget(lead)
 
         entries = [
+            (
+                "Settings and themes · December 2026",
+                "Browse themes before applying, undo a theme change, and manage backgrounds, fonts, playback and Home preferences in one place.",
+            ),
             (
                 "2026-05-11-omega-library-ingestion-stability-performance-pass",
                 "Library Imports, Source Scans, and Restart Safety: Omega now keeps library/title snapshots in a durable JSON repository with atomic saves and backups, runs source and home refresh work in the background, keeps Home on last known committed data instead of freezing on startup, adds diagnostics and repair controls for library health, and includes local fake-library coverage for repeatable 20-title batch imports without needing network access.",
