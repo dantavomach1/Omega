@@ -14,6 +14,7 @@
       "player/mpv_backend.py",
       "player/video_surface.py",
       "player/player_chrome.py",
+      "tests/test_runtime_session.py",
       "tests/test_catalog_lifetime.py",
       "tests/test_player_keys.py",
       "docs/WINDOWS_EXECUTABLE.md",

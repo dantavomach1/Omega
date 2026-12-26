@@ -67,7 +67,10 @@ def launch():
     return 0
 raise SystemExit(run_guarded(root,launch,lambda *args:None))
 """
-        proc = subprocess.Popen([sys.executable, "-c", code, str(self.root)], cwd=REPO.parent)
+        # Windows venv python.exe is a launcher. Waiting for that launcher after
+        # kill() can race the separate interpreter that owns the file lock.
+        interpreter = getattr(sys, "_base_executable", None) if os.name == "nt" else None
+        proc = subprocess.Popen([interpreter or sys.executable, "-c", code, str(self.root)], cwd=REPO.parent)
         try:
             deadline = time.monotonic() + 10
             while not (self.root / "ready").exists():
@@ -76,6 +79,7 @@ raise SystemExit(run_guarded(root,launch,lambda *args:None))
                 time.sleep(0.02)
             active = self.journal.read_bytes()
             state = json.loads(active)
+            self.assertEqual(state["pid"], proc.pid)
             self.assertEqual(state["status"], "active")
             self.assertEqual(run_guarded(self.root, lambda: self.fail("launch ran"), self.notify),
                              ALREADY_RUNNING)
