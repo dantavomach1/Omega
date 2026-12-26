@@ -1,5 +1,29 @@
 [
   {
+    "id": "WO-OMEGA-EXE-012",
+    "date": "2026-12-25",
+    "title": "Embedded playback and private updates",
+    "area": "player",
+    "summary": "Improve volume contrast, release playback resources on exit and avoid unused native script clients.",
+    "files_changed": [
+      "Build-Omega.cmd",
+      "packaging/local_release.py",
+      "packaging/omega_entry.py",
+      "app/desktop_probe.py",
+      "player/controller.py",
+      "player/mpv_backend.py",
+      "player/player_chrome.py",
+      "tests/test_player_keys.py",
+      "docs/WINDOWS_EXECUTABLE.md",
+      "data/changelog.json"
+    ],
+    "tests_run": [
+      "Player contrast and embedded options",
+      "Playback and fullscreen stress"
+    ],
+    "notes": "Private builds require clean committed source."
+  },
+  {
     "id": "WO-OMEGA-EXE-011",
     "date": "2026-12-25",
     "title": "Keyboard access and private Windows builds",

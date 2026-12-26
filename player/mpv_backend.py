@@ -17,6 +17,17 @@ else:
     _MPV_IMPORT_ERROR = None
 
 
+# Omega supplies its own controls and plays local files. Embedded MPV's
+# independent Lua workers raise native exceptions even with osc disabled.
+# Keep fault reporting enabled and avoid starting those unused clients.
+def embedded_options():
+    if sys.platform != "win32":
+        return {}
+    return dict(config=False, load_scripts=False, ytdl=False, load_stats_overlay=False,
+                load_console=False, load_auto_profiles=False, load_select=False,
+                load_positioning=False, load_commands=False, load_context_menu=False)
+
+
 class MPVBackend:
     """
     Thin wrapper around python-mpv.
@@ -69,6 +80,7 @@ class MPVBackend:
             sub_auto="all",
             sid="auto",
             sub_visibility=True,
+            **embedded_options(),
         )
         preferred_configs = [dict(base_config)]
         if sys.platform.startswith("win"):

@@ -30,6 +30,8 @@ def main():
         raise RuntimeError("Approved review hash mismatch")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     state = subprocess.check_output(["git", "status", "--porcelain"], text=True)
+    if state:
+        raise RuntimeError("Commit reviewed source changes before building. Check git status.")
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
     out = Path(cfg["output"]).resolve() / f"{stamp}-{head[:8]}-{uuid.uuid4().hex[:6]}"
     if out.is_relative_to(repo):
@@ -67,6 +69,9 @@ def main():
     run("unittest", "-m", "unittest", "discover", "-s", "tests", tests=True)
     archive = out / "Omega-windows-x64-candidate.zip"
     run("freeze", *builder, "--approved-review", approval, "--output", archive)
+    if (subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != head or
+            subprocess.check_output(["git", "status", "--porcelain"], text=True)):
+        raise RuntimeError("Source changed during the build. Discard this run and rebuild.")
     with zipfile.ZipFile(archive) as z:
         z.extractall(out)
     bundle = out / "Omega"
@@ -86,6 +91,12 @@ def main():
         meta["installer"] = installer.compile_installer(bundle, setup, fixture=False)
         hashes[setup.name] = installer.digest(setup)
     record()
+    lines = [f"Release {seal['release_id']}", f"Source {head}", "All required checks passed"]
+    lines += [f"{name} exited {code}" for name, code in meta["steps"]]
+    lines += [f"{digest}  {name}" for name, digest in hashes.items()]
+    if "installer" not in meta:
+        lines.append("Portable only. Inno Setup 6 unavailable.")
+    (out / "BUILD.txt").write_text("\n".join(lines) + "\n", encoding="utf8")
     print("Verified", seal["release_id"], out)
     if "--no-open" not in sys.argv:
         os.startfile(out)

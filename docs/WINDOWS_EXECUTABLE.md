@@ -1,5 +1,29 @@
 # Omega Windows executable — candidate track
 
+## WO-OMEGA-EXE-012 private updates
+
+Use a dedicated checkout named omega. Verify the incoming branch and commit,
+then fast-forward only a clean checkout. Keep the prior release folder intact.
+Run Build-Omega.cmd and check BUILD.txt, release.json and the frozen reports.
+Dirty or changing source stops the build. The build never deploys an update.
+Keep all private toolchains, reviewed inputs and configuration outside Git.
+
+Close Omega. Use the release-specific Data Maintenance shortcut to make and
+verify a local managed-state backup. Separately preserve external artwork
+and original media. After testing the new release, run its OmegaSetup.exe.
+Use its versioned Start Menu shortcut. Check the installed manifest before
+retargeting your own desktop shortcut. Leave older installations intact.
+For rollback, close Omega and use a compatible previous Start Menu entry.
+Switching executables does not undo data changes. Never restore an archive
+over newer data without explicit review and an independent backup.
+
+The guarded desktop-stress probe expects a temporary sample.mkv with two
+audio tracks and subtitles, 90 seconds long, following desktop-create.
+Thumbnail generation requires an external FFmpeg on PATH unless a reviewed
+build explicitly includes it. The embedded Windows backend uses its own
+Qt controls and skips MPV's standalone Lua UI and downloader clients.
+Native crash reporting stays enabled.
+
 ## WO-OMEGA-EXE-011 local rebuild
 
 Double-click Build-Omega.cmd in the checkout. For unattended use run

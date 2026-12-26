@@ -56,3 +56,20 @@ class PlayerKeys(unittest.TestCase):
         QTest.keyClick(fs.fullBtn, Qt.Key_Return)
         QTest.keyClick(fs, Qt.Key_Escape)
         self.assertEqual(hits, ["play", "play", "exit", "exit"])
+
+    def test_pale_background_contrast(self):
+        from omega.player.player_chrome import build_controls_stylesheet
+        sheet = build_controls_stylesheet("bar", dict(bar_top="#FFFFFF", bar_bottom="#FAFAFA",
+                                                     muted_text="#EEEEEE"))
+        self.assertIn("color: #17243B", sheet)
+        self.assertIn("background: #005F53", sheet)
+        self.assertIn(":disabled", sheet)
+        self.assertIn("border: 2px solid #FFDB54", sheet)
+
+    def test_embedded_clients(self):
+        from unittest.mock import patch
+        from omega.player.mpv_backend import embedded_options
+        with patch("sys.platform", "win32"):
+            options = embedded_options()
+        for key in ("ytdl", "load_console", "load_stats_overlay", "load_scripts", "config"):
+            self.assertIs(options[key], False)

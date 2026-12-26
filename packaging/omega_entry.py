@@ -142,7 +142,8 @@ def self_test(report: Path) -> int:
                 raise RuntimeError("Fixture UI did not render its compiled Qt resource icon")
             result["checks"].append("fixture_resource_icon_rendered")
         import mpv
-        handle = mpv.MPV(vo="null", ao="null", config=False)
+        from omega.player.mpv_backend import embedded_options
+        handle = mpv.MPV(vo="null", ao="null", **embedded_options())
         try:
             verify_loaded_mpv()
             result["checks"].append("native_mpv_initialization")
@@ -263,9 +264,7 @@ def startup_test(report: Path, isolated_root: Path) -> int:
                 controller._home_catalog_cancel_active_refresh(defer_current=False)
                 if not controller._library_ingest_pool.waitForDone(5000):
                     raise RuntimeError("Library worker did not stop")
-                controller._player_remove_backend_observers()
-                if controller._mpv is not None:
-                    controller._mpv.player.terminate()
+                controller._close_player_backend()
             if win is not None:
                 win.close()
             if app is not None:
@@ -614,7 +613,7 @@ def run() -> int:
     modes.add_argument("--backup-test", type=Path, metavar="REPORT_JSON")
     modes.add_argument("--maintenance", action="store_true")
     modes.add_argument("--runtime-probe", choices=("hold", "clean", "failure", "callback", "restore-hold",
-                                                  "desktop-create", "desktop-check", "desktop-play"), help=argparse.SUPPRESS)
+                                                  "desktop-create", "desktop-check", "desktop-play", "desktop-stress"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.runtime_probe:
         return runtime_probe_child(args.runtime_probe) if getattr(sys, "frozen", False) else 65

@@ -114,5 +114,92 @@ def exercise(directory, mode):
         save("exit_fullscreen", c._fs_window is None)
         c.playerStopBtn.click()
         wait(lambda: m.idle_active)
+    if mode == "desktop-stress":
+        _stress(c, directory, wait, save)
     QTimer.singleShot(150, win.close)
-    return app.exec()
+    result = app.exec()
+    save("backend_released", c._mpv is None)
+    return result
+
+
+def _stress(c, directory, wait, save):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from omega.ui.thumbnails import EpisodeThumbnailer
+
+    def require(ok, message):
+        if not ok:
+            raise RuntimeError(message)
+
+    sample = directory / "sample.mkv"
+    require(sample.is_file() and sample.resolve().parent == directory, "Missing temporary clip")
+    worker = EpisodeThumbnailer(directory / "cache", 2)
+    worker.ensure_thumbnail(directory, sample)
+    wait(lambda: not worker.done_queue().empty())
+    _, thumb, ok = worker.done_queue().get_nowait()
+    require(ok and thumb.stat().st_size > 0, "Thumbnail failed")
+    save("thumbnail", [worker.ffmpeg, thumb.stat().st_size])
+    m = c._mpv.player
+    c.playerVolumeSlider.setValue(12)
+    c.play_path(str(sample))
+    wait(lambda: (m.time_pos or 0) > .25 and m.current_ao and m.current_vo)
+    save("outputs", [m.current_vo, m.current_ao, m.duration])
+    host = int(c.videoHost.winId())
+    c._player_refresh_track_state()
+    audio = c.playerAudioBox
+    subs = c.playerSubtitlesBox
+    wait(lambda: audio.count() == 2 and subs.count() >= 2)
+    for index in (1, 0):
+        audio.setCurrentIndex(index)
+        wait(lambda: str(m.aid) == str(index + 1))
+        save("audio_" + str(index), [m.aid, audio.currentText()])
+    for index in (1, 0, 1):
+        subs.setCurrentIndex(index)
+        wait(lambda: bool(m.sub_visibility) == bool(index))
+        save("sub_" + str(index), [m.sid, m.sub_visibility])
+    c.playerMuteBtn.click()
+    wait(lambda: m.mute)
+    c.playerMuteBtn.click()
+    c.playerVolumeSlider.setValue(9)
+    wait(lambda: not m.mute and m.volume == 9)
+    save("volume_after_unmute", m.volume)
+    c.playerPlayPauseBtn.click()
+    wait(lambda: m.pause)
+    c.playerSeekSlider.jumpRequested.emit(500)
+    wait(lambda: abs((m.time_pos or 0) - 45) < 1)
+    save("paused_at", m.time_pos)
+    c.playerPlayPauseBtn.click()
+    wait(lambda: not m.pause and m.time_pos > 45.2)
+    for i in range(12):
+        delay = 350 if i < 4 else 45
+        c.playerFullscreenBtn.click()
+        QTest.qWait(delay)
+        fs = c._fs_window
+        require(fs and fs.isFullScreen() and fs.isAncestorOf(c.videoHost), "Fullscreen host missing")
+        if i == 0:
+            fs._show_controls()
+            fs.controls.grab().save(str(directory / "fullscreen-controls.png"))
+            fs.playPauseBtn.click()
+            wait(lambda: m.pause)
+            fs.playPauseBtn.click()
+            wait(lambda: not m.pause)
+        QTest.keyClick(fs, Qt.Key_Escape)
+        QTest.qWait(delay)
+        require(c._fs_window is None and c.videoHost.isVisible() and
+                c.videoHost.parentWidget() is c.videoFrame and int(c.videoHost.winId()) == host and
+                int(m.wid) == host and m.current_vo and m.current_ao, "Video host changed")
+        save("cycles", [i + 1, m.time_pos])
+    require(m.time_pos > 45.5, "Clock stalled")
+    c.playerStopBtn.click()
+    wait(lambda: m.idle_active)
+    for page in ("settings", "home", "player"):
+        c._top_nav_buttons[page].click()
+        QTest.qWait(180)
+    c.play_path(str(sample))
+    wait(lambda: (m.time_pos or 0) > .2)
+    c._mpv.seek_seconds(88)
+    wait(lambda: (m.time_pos or 0) > 87)
+    wait(lambda: m.idle_active)
+    c._top_nav_buttons["home"].click()
+    wait(c.homeContent.isVisible)
+    save("completed_home", True)

@@ -45,6 +45,19 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
     combo_fill = _rgba(panel_alt, max(44, min(255, panel_alpha)))
     list_fill = _rgba(panel, max(56, min(255, panel_alpha)))
     light = QColor(bar_top).lightness() > 145
+    # Check the label against both ends of the actual transport gradient.
+    def luminance(color):
+        rgb = QColor(color).getRgbF()[:3]
+        return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4)
+                   for w, v in zip((.2126, .7152, .0722), rgb))
+
+    def contrast(a, b):
+        low, high = sorted((luminance(a), luminance(b)))
+        return (high + .05) / (low + .05)
+
+    if min(contrast(muted, bg) for bg in (bar_top, bar_bottom)) < 4.5:
+        muted = "#17243B" if light else "#E2EAF8"
+    volume = "#005F53" if light else "#51E1BF"
     track, progress, knob = (("#717885", "#07285A", "#101622") if light else
                              ("#68778D", "#74F3FF", "#FFFFFF"))
     return f"""
@@ -109,6 +122,12 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
         padding: 2px 8px;
     }}
 
+    QWidget#{container_name} QPushButton[chromeRole]:disabled {{
+        background: {"#D7DAE0" if light else "#303744"};
+        color: {"#465267" if light else "#B4BED1"};
+        border: 1px dashed {track};
+    }}
+
     QWidget#{container_name} QLabel[chromeRole="time"] {{
         color: {text};
         font-family: Consolas, 'Courier New', monospace;
@@ -120,6 +139,7 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
 
     QWidget#{container_name} QLabel[chromeRole="muted"] {{
         color: {muted};
+        font-weight: 600;
         font-size: 11px;
         padding-right: 4px;
     }}
@@ -149,20 +169,20 @@ def build_controls_stylesheet(container_name: str, palette: Optional[Dict[str, A
     }}
 
     QWidget#{container_name} QSlider[chromeRole="volume"]::groove:horizontal {{
-        height: 4px;
-        background: {_rgba(panel_alt, max(60, min(255, panel_alpha - 46)))};
+        height: 5px;
+        background: {track};
         border-radius: 2px;
     }}
 
     QWidget#{container_name} QSlider[chromeRole="volume"]::sub-page:horizontal {{
-        background: {accent};
+        background: {volume};
         border-radius: 2px;
     }}
 
     QWidget#{container_name} QSlider[chromeRole="volume"]::handle:horizontal {{
         width: 10px;
         margin: -6px 0;
-        background: {text};
+        background: {knob};
         border-radius: 5px;
         border: 1px solid {border};
     }}

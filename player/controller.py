@@ -1083,7 +1083,7 @@ class PlayerController(QObject):
         self.win = win
         self._shutdown = threading.Event()
         win.destroyed.connect(self._begin_shutdown)
-        QApplication.instance().aboutToQuit.connect(self._begin_shutdown)
+        QApplication.instance().aboutToQuit.connect(self._close_player_backend)
         try:
             self.win.setWindowTitle(OMEGA_WINDOW_TITLE)
         except Exception:
@@ -3426,6 +3426,16 @@ class PlayerController(QObject):
     #          otherwise lets the Home QScrollArea do NORMAL vertical scrolling
     # ============================================================
     @Slot()
+    def _close_player_backend(self) -> None:
+        self._begin_shutdown()
+        backend = self._mpv
+        if backend is None:
+            return
+        self._player_flush_progress_snapshot()
+        self._player_remove_backend_observers()
+        self._mpv = None
+        backend.player.terminate()
+
     def _begin_shutdown(self) -> None:
         # Window destruction can precede controller destruction. Only touch
         # Python state here, since Qt may already have released child widgets.
