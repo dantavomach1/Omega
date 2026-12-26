@@ -1167,6 +1167,8 @@ class PlayerController(QObject):
         self.navHomeBtn: QPushButton = safe_find(win, "navHomeBtn", QPushButton, required=True)
         self.navSearchBtn: QPushButton = safe_find(win, "navSearchBtn", QPushButton, required=True)
         self.navPlayerBtn: QPushButton = safe_find(win, "navPlayerBtn", QPushButton, required=True)
+        self._top_nav_buttons: Dict[str, QPushButton] = {}
+        self._active_top_nav = "home"
         self._shell_wire_navigation()
         self._shell_setup_top_navigation()
         try:
@@ -1533,8 +1535,6 @@ class PlayerController(QObject):
         self._thumbResultsQueued.connect(self._thumbs_queue_result_poll)
         self._playerBackendPropertyChanged.connect(self._player_on_backend_property_changed)
 
-        self._top_nav_buttons: Dict[str, QPushButton] = {}
-        self._active_top_nav = "home"
         self._bg_layer: Optional[QWidget] = None
         self._bg_host: Optional[QWidget] = None
         self._bg_image_label: Optional[BackgroundArtWidget] = None
@@ -2893,6 +2893,9 @@ class PlayerController(QObject):
                 pass
 
     def _nav_mark_top_active(self, key: str) -> None:
+        # Movies, TV and My List are views of Home in the three-button rail.
+        if key in {"movies", "tv", "mylist"}:
+            key = "home"
         for k, btn in (getattr(self, "_top_nav_buttons", {}) or {}).items():
             try:
                 btn.setProperty("active", bool(k == key))
@@ -3090,7 +3093,6 @@ class PlayerController(QObject):
             ("settings", "Settings", self._nav_go_settings),
         ]
 
-        self._top_nav_buttons = {}
         for key, label, fn in defs:
             btn = QPushButton(label, bar)
             btn.setObjectName("topNavBtn")
@@ -3425,8 +3427,10 @@ class PlayerController(QObject):
             # (this is what makes the viewport follow the window edge-to-edge)
             # ------------------------------------------------------------
             if obj is self.win and event.type() in {QEvent.Show, QEvent.Hide, QEvent.WindowStateChange}:
-                QTimer.singleShot(0, self._shell_apply_visibility_power_mode)
-                QTimer.singleShot(0, self._home_update_startup_cover_geometry)
+                # A Hide can be followed by immediate window destruction. Qt
+                # drops both queued calls if the receiver has been deleted.
+                QTimer.singleShot(0, self.win, self._shell_apply_visibility_power_mode)
+                QTimer.singleShot(0, self.win, self._home_update_startup_cover_geometry)
                 return False
 
             if obj is self.win and event.type() == QEvent.Resize:
@@ -11180,7 +11184,7 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             str(home_page.get("image") or ""),
         )
         if not resolved:
-            resolved = self._background_default_image_path()
+            resolved = self._background_default_image_path(include_active_profile=False)
         return Path(resolved) if resolved else None
 
     def _viewer_resolve_profile_card_art_path(self, profile: Dict[str, Any]) -> Optional[Path]:
@@ -11314,6 +11318,10 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
 
         self._viewer_active_profile_id = str(profile.get("id") or wanted)
         self._home_state = self._home_state_load()
+        # Preset lookup prefers the live editor. Discard the outgoing reference
+        # before deriving any defaults, including layout tuning, for this viewer.
+        # Never clear the dict in-place: the previous profile may still own it.
+        self._personalization = {}
         self._home_state_revision = int(getattr(self, "_home_state_revision", 0) or 0) + 1
         self._home_state_last_save_ts = 0
         self._home_browse_cache_key = None
@@ -11414,14 +11422,8 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         if store is None or not bool(store.can_add_profile()):
             return
 
-        seed_background = self._viewer_resolve_profile_background_path()
-        seed_art = str(seed_background) if seed_background is not None else ""
         try:
-            profile = store.create_profile(
-                self._viewer_next_profile_name(),
-                avatar_art_path=seed_art,
-                background_path=seed_art,
-            )
+            profile = store.create_profile(self._viewer_next_profile_name())
         except Exception:
             profile = None
         if not isinstance(profile, dict):
@@ -25256,12 +25258,11 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         self._bg_trace("pick-file", "miss")
         return ""
 
-    def _background_default_image_path(self) -> str:
+    def _background_default_image_path(self, *, include_active_profile: bool = True) -> str:
+        # Explicit profile lookups have already checked the requested viewer.
         profile_bg = ""
-        try:
+        if include_active_profile:
             profile_bg = str(self._viewer_active_profile_record().get("background_path") or "").strip()
-        except Exception:
-            profile_bg = ""
         path = self._background_pick_existing_file(
             profile_bg,
             "ui/app_bg.jpg",
@@ -27825,6 +27826,10 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
         panel_l.addWidget(lead)
 
         entries = [
+            (
+                "Profile colors and navigation · December 2026",
+                "New viewers start with Aurora and their own artwork. The navigation highlight follows the active page.",
+            ),
             (
                 "Settings and themes · December 2026",
                 "Browse themes before applying, undo a theme change, and manage backgrounds, fonts, playback and Home preferences in one place.",

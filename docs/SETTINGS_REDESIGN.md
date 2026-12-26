@@ -28,3 +28,15 @@ For interactive verification use the original reviewed UI and resources in the t
 5. Report the exact commit, test count and skips, dimensions, visual defects and whether a restart preserved state. Keep screenshots private.
 
 To roll back, close this test instance and return to the previous checkout. Do not copy the test root or its profile files into the existing installation.
+
+## Profile isolation and navigation follow-up
+
+Run `python -m pytest -q tests/test_settings_profiles.py` from the checkout. With Qt installed the test starts two processes using temporary state and the repository's test window, with the real controller and no media backend. The test adds the outer navigation host to exercise the buttons that were absent in earlier runs.
+
+For the original Windows interface repeat the following on a fresh disposable checkout. Leave existing profiles intact. Older test profiles may already contain a saved copy of another viewer's theme, which cannot reliably be distinguished from an intentional selection.
+
+1. Give viewer A the light Ivory Afterglow theme and a test background. Use Add Profile, then open viewer B. Verify Aurora, default layout tuning, no copied avatar or background, and no Undo from A.
+2. Set B to Midnight OLED. Restart and check B, then A, then B again. Confirm their individual colors and artwork persist.
+3. Check the visible outer navigation highlight on Home, Player and Settings, including after changing themes. Check the compact picker at 100% and 150% scaling.
+4. Request a 760-pixel window. Record the actual logical width and the window's minimumWidth and minimumSizeHint. If it clamps, identify which widget or layout imposes the minimum. Do not force a smaller minimum over the original UI.
+5. Close normally and separately repeat rapid teardown. Record any Python traceback or Qt warning with its triggering sequence. Keep local paths and screenshots private.

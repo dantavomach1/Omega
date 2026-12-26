@@ -1,5 +1,24 @@
 [
   {
+    "id": "OMEGA-SETTINGS-002",
+    "date": "2026-12-25",
+    "title": "Keep new profiles independent and synchronize navigation",
+    "area": "settings",
+    "summary": "Initialize each viewer's theme and layout from their own saved state. Start new profiles with Aurora and no inherited artwork. Keep the navigation highlight in sync and cancel pending visibility work when its window is deleted.",
+    "files_changed": [
+      "data/changelog.json",
+      "docs/SETTINGS_REDESIGN.md",
+      "player/controller.py",
+      "tests/test_settings_profiles.py"
+    ],
+    "tests_run": [
+      "Isolated Qt profile creation, switching and restart with synthetic UI",
+      "Offscreen normal close and forced window deletion",
+      "Nine settings sections at 760 logical pixels at 100% and 150% scaling"
+    ],
+    "notes": "Original Windows UI retest pending. No migration of existing profiles. The Windows minimum width was not reproduced with the test UI."
+  },
+  {
     "id": "OMEGA-SETTINGS-001",
     "date": "2026-12-25",
     "title": "Responsive settings and theme previews",
