@@ -231,7 +231,9 @@ def startup_test(report: Path, isolated_root: Path) -> int:
                  controller.homeContent is not None and controller._home_layout is not None and
                  not controller._home_catalog_refresh_inflight and
                  not controller._home_catalog_needs_refresh and
-                 controller._home_catalog_pending_result is None,
+                 controller._home_catalog_pending_result is None and
+                 not controller._home_startup_cover_active and
+                 not controller._home_startup_cover.isVisible(),
                  "profile gate released and empty Home catalog settled", errors)
         if controller._home_catalog_last_error:
             raise RuntimeError(f"Home catalog error: {controller._home_catalog_last_error}")

@@ -4,7 +4,7 @@
     "date": "2026-12-25",
     "title": "Embedded playback and private updates",
     "area": "player",
-    "summary": "Let empty Home catalogs settle, restore fullscreen track selectors, improve volume contrast, release playback resources on exit and avoid unused native script clients.",
+    "summary": "Reveal settled empty Home views, restore fullscreen track selectors, improve volume contrast, release playback resources on exit and avoid unused native script clients.",
     "files_changed": [
       "Build-Omega.cmd",
       "packaging/local_release.py",

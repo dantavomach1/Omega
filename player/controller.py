@@ -14370,6 +14370,8 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
                 if not self._home_catalog_refresh_inflight:
                     msg = "No media found yet. Add a source from Library Maintenance."
                 self._home_show_empty_status(msg)
+            if not self._home_catalog_refresh_inflight:
+                self._home_mark_startup_cover_ready("catalog-error" if err else "empty")
             self._home_last_render_signature = ("empty",) + render_sig
             dprint(
                 f"[DEBUG][BUILD] home_build completed (no items) "
@@ -14392,6 +14394,7 @@ QScrollArea#homeScrollArea QScrollBar::sub-page:vertical {{
             self._home_show_empty_status(msg)
             self._home_position_show_selection_overlays()
             self.homeContent.updateGeometry()
+            self._home_mark_startup_cover_ready("empty-view")
             self._home_last_render_signature = ("empty-view",) + render_sig
             dprint(f"[DEBUG][BUILD] home_build completed (verified empty mode={mode}) in {float(time.time()) - t0:.2f}s")
             return
