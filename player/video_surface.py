@@ -390,6 +390,28 @@ class FullscreenVideoWindow(QWidget):
                 self._ignoreSeekSignals = False
         self.timeLbl.setText(f"{fmt_ms(cur_ms)} / {fmt_ms(dur_ms)}")
 
+    def set_subtitle_choices(self, items: list[tuple[str, object]]):
+        if not hasattr(self, "subs"):
+            return
+        self.subs.blockSignals(True)
+        try:
+            self.subs.clear()
+            for label, data in items:
+                self.subs.addItem(label, data)
+        finally:
+            self.subs.blockSignals(False)
+
+    def set_audio_choices(self, items: list[tuple[str, object]]):
+        if not hasattr(self, "audio"):
+            return
+        self.audio.blockSignals(True)
+        try:
+            self.audio.clear()
+            for label, data in items:
+                self.audio.addItem(label, data)
+        finally:
+            self.audio.blockSignals(False)
+
 
 class FloatingMiniPlayer(QWidget):
     requestReturnToPlayer = Signal()
@@ -642,27 +664,3 @@ class FloatingMiniPlayer(QWidget):
         self._resize_mode = ""
         self._apply_cursor_for_pos(event.position().toPoint())
         super().mouseReleaseEvent(event)
-
-    def set_subtitle_choices(self, items: list[tuple[str, object]]):
-        if not hasattr(self, "subs"):
-            return
-        self.subs.blockSignals(True)
-        try:
-            self.subs.clear()
-            for label, data in items:
-                self.subs.addItem(label, data)
-        finally:
-            self.subs.blockSignals(False)
-
-    def set_audio_choices(self, items: list[tuple[str, object]]):
-        if not hasattr(self, "audio"):
-            return
-        self.audio.blockSignals(True)
-        try:
-            self.audio.clear()
-            for label, data in items:
-                self.audio.addItem(label, data)
-        finally:
-            self.audio.blockSignals(False)
-
-

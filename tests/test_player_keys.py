@@ -73,3 +73,17 @@ class PlayerKeys(unittest.TestCase):
             options = embedded_options()
         for key in ("ytdl", "load_console", "load_stats_overlay", "load_scripts", "config"):
             self.assertIs(options[key], False)
+
+    def test_fullscreen_track_lists(self):
+        from omega.player.fullscreen_window import FullscreenVideoWindow
+        fs = FullscreenVideoWindow()
+        self.addCleanup(fs.close)
+        picks = []
+        fs.requestAudioPick.connect(picks.append)
+        fs.requestSubtitlePick.connect(picks.append)
+        fs.set_audio_choices([("Main", 1), ("Second", 2)])
+        fs.set_subtitle_choices([("Off", "off"), ("Captions", 1)])
+        self.assertEqual(picks, [])
+        fs.audio.setCurrentIndex(1)
+        fs.subs.setCurrentIndex(1)
+        self.assertEqual(picks, [2, 1])

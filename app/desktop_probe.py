@@ -134,10 +134,14 @@ def _stress(c, directory, wait, save):
     sample = directory / "sample.mkv"
     require(sample.is_file() and sample.resolve().parent == directory, "Missing temporary clip")
     worker = EpisodeThumbnailer(directory / "cache", 2)
-    worker.ensure_thumbnail(directory, sample)
-    wait(lambda: not worker.done_queue().empty())
-    _, thumb, ok = worker.done_queue().get_nowait()
-    require(ok and thumb.stat().st_size > 0, "Thumbnail failed")
+    thumb = worker.ensure_thumbnail(directory, sample)
+    save("thumbnail_cached", thumb is not None)
+    if thumb is None:
+        require(worker.is_available(), "FFmpeg unavailable")
+        wait(lambda: not worker.done_queue().empty())
+        _, thumb, ok = worker.done_queue().get_nowait()
+        require(ok, "Thumbnail failed")
+    require(thumb.stat().st_size > 0, "Empty thumbnail")
     save("thumbnail", [worker.ffmpeg, thumb.stat().st_size])
     m = c._mpv.player
     c.playerVolumeSlider.setValue(12)
@@ -178,6 +182,14 @@ def _stress(c, directory, wait, save):
         require(fs and fs.isFullScreen() and fs.isAncestorOf(c.videoHost), "Fullscreen host missing")
         if i == 0:
             fs._show_controls()
+            require(fs.audio.count() == 2 and fs.subs.count() >= 2, "Missing fullscreen choices")
+            fs.audio.setCurrentIndex(1)
+            wait(lambda: str(m.aid) == "2")
+            fs.subs.setCurrentIndex(0)
+            wait(lambda: not m.sub_visibility)
+            fs.subs.setCurrentIndex(1)
+            wait(lambda: m.sub_visibility)
+            save("fullscreen_tracks", [fs.audio.currentText(), fs.subs.currentText()])
             fs.controls.grab().save(str(directory / "fullscreen-controls.png"))
             fs.playPauseBtn.click()
             wait(lambda: m.pause)
