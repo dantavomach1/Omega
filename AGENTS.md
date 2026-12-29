@@ -141,3 +141,7 @@ If the task is governance-only, app source code should normally remain untouched
 - Preserve the existing app boundaries instead of creating duplicate systems.
 - Prefer exact, user-facing explanations over vague summaries.
 - Document surprises in the final response instead of quietly absorbing them into the pass.
+
+## Reuse-first engineering and continuity (v1.0.0)
+
+Before meaningful development or rebuilding, follow [reuse-first engineering and project continuity](docs/agent-guidance/REUSE_FIRST.md). Identify the actual known-good build and previous versions, search existing project components, authorized reusable implementations and maintained external solutions, and document why reuse/adaptation is appropriate or why replacement is necessary. Preserve working behavior, project-specific approvals, data and rollback; qualify isolated candidates with evidence before promotion. The adapter supplements all earlier instructions; it does not authorize deployment, spending, trading, publication of restricted information, or permission changes. Use owner-authorized local policy where available without disclosing private references or content.
