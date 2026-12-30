@@ -6,7 +6,7 @@ This is an additive project-local governance adapter, reviewed as a documentatio
 
 Before meaningful development, identify the actual last known-good and deployed baseline (source, build, artifact and evidence), not just the newest branch. Search prior versions, tags, branches and recoverable artifacts; existing modules and interfaces; authorized other projects and Core Blocks; and established maintained libraries, SDKs or open-source implementations. Record search coverage, candidates, provenance, compatibility, licensing/security, and the reason for reuse, adaptation or replacement. If access is missing, record it; do not pretend the search was complete. Prefer extending proven foundations; justify rebuilding or creating new infrastructure before implementing. Preserve existing behavior, protections, data, interfaces and rollback; isolate candidates and show parity/differential evidence and intended-workflow verification. Where feasible, qualify in parallel with the working version using authorized independent/read-only data and exclusive writers; never disrupt an existing operational system to test its replacement. Do not equate offline tests with operational qualification. Preserve stricter project rules and approval boundaries.
 
-For every meaningful change, record before implementation:
+Record items 1–4 before implementing a meaningful change. Complete item 5 after verification, including failed or unavailable checks.
 
 1. The requested objective, exclusions, exact branch/base, actually working artifact or evidence, current state and known blockers. If the deployed build cannot be verified, mark that explicitly; do not assume newest equals working.
 2. Discovery coverage: prior local history/releases/artifacts, existing project modules, authorized reusable components across projects, and appropriate established external libraries or prior solutions. Inspect relevant source/API and license/compatibility/version and maintenance evidence. List unavailable sources honestly.
@@ -18,7 +18,7 @@ Search and review should be proportional to the change; for an obviously narrow 
 
 ## Validation and rollout
 
-Before review, verify `git diff --check` and `git diff --name-status <verified-base>...HEAD` from a clean repository; compare exact owned files, preserve earlier instructions, inspect staged/untracked data and run the existing applicable project checks. For real implementation, execute the intended workflow in the authorized environment when permitted and report anything not actually tested. Review/qualification/merge are separate approvals. Do not enable CI or deployment automatically.
+Review the committed range with `git diff --check <verified-base>...HEAD` and `git diff --name-status <verified-base>...HEAD`. Check the worktree and index with `git diff --check`, `git diff --cached --check` and `git status --short`. Compare every changed path to approved scope, preserve existing instructions, inspect staged and untracked data for privacy, and run the applicable project checks. For real implementation, execute the intended workflow in the authorized environment when permitted and report anything not actually tested. Review/qualification/merge are separate approvals. Do not enable CI or deployment automatically.
 
 ## Project-specific preservation
 
